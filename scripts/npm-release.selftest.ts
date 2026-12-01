@@ -1,0 +1,256 @@
+#!/usr/bin/env bun
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import ts from 'typescript';
+import {
+  diagramNativeFiles,
+  diagramNativeLicense,
+  diagramNativePackages,
+  graphviz,
+  stageDiagramNativePackage,
+  verifyDiagramNativePackage,
+} from './npm-release-native';
+
+// No native compiler, CocoaPods, registry access, or binary build is needed here.
+// Full installed universal-binary / CocoaPods / Metro checks live in `verify`.
+const repo = path.resolve(import.meta.dir, '..');
+const fixture = realpathSync(mkdtempSync(path.join(tmpdir(), 'supramark-npm-selftest-')));
+let failures = 0;
+let passed = 0;
+function test(name: string, body: () => void): void {
+  try {
+    body();
+    passed += 1;
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${name}\n${String(error)}`);
+  }
+}
+
+try {
+  test('release plan maps all 14 package names and candidate versions', () => {
+    const output = execFileSync('bun', [path.join(repo, 'scripts/npm-release.ts'), 'plan'], {
+      encoding: 'utf8',
+      env: { ...process.env, SUPRAMARK_NPM_RC: '99' },
+    });
+    const lines = output.trim().split('\n');
+    assert.equal(lines.length, 14);
+    for (const line of lines)
+      assert.match(line, /^@goaskaway\/[^@]+@[^@]+-rc\.99$|^@goaskaway\/[^@]+@[^@]+\.rc\.99$/);
+    assert.throws(() =>
+      execFileSync('bun', [path.join(repo, 'scripts/npm-release.ts'), 'plan'], {
+        env: { ...process.env, SUPRAMARK_NPM_RC: '0' },
+        stdio: 'pipe',
+      })
+    );
+  });
+
+  test('synchronous Metro wrapper rejects the old top-level await', () => {
+    assert.throws(
+      () => new Function('const result = await engine.render({ engine: "d2", code: "a -> b" });'),
+      SyntaxError
+    );
+  });
+
+  for (const [directory, info] of diagramNativePackages) {
+    const stage = path.join(fixture, info.engine);
+    mkdirSync(path.join(stage, 'LICENSES'), { recursive: true });
+    mkdirSync(path.join(stage, 'src'));
+    mkdirSync(path.join(stage, 'ios'));
+    for (const file of diagramNativeFiles(info).filter(file => file.startsWith('ios/'))) {
+      cpSync(path.join(repo, directory, file), path.join(stage, file));
+    }
+    const sourceManifest = JSON.parse(
+      readFileSync(path.join(repo, directory, 'package.json'), 'utf8')
+    );
+    const sourceReadme = readFileSync(path.join(repo, directory, 'README.md'));
+    const manifest = {
+      name: `@goaskaway/supramark-${info.engine}-native-rn`,
+      version: '0.1.0-rc.99',
+      description: `macOS ${info.label} native adapter`,
+      repository: sourceManifest.repository,
+      author: sourceManifest.author,
+      license: diagramNativeLicense(info),
+      files: [...sourceManifest.files, 'LICENSES'] as string[],
+    };
+    const binary = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0x00, 0xff, 0x80, 0x01]);
+    const dylib = `macos/Frameworks/lib/libsupramark_${info.engine}_native.dylib`;
+    const header = `macos/Frameworks/include/supramark_${info.engine}.h`;
+    for (const file of [dylib, header])
+      mkdirSync(path.dirname(path.join(stage, file)), { recursive: true });
+    writeFileSync(path.join(stage, dylib), binary);
+    writeFileSync(path.join(stage, header), '// native FFI header fixture\n');
+    writeFileSync(path.join(stage, 'src/index.ts'), 'export {};\n');
+    stageDiagramNativePackage(repo, directory, stage, manifest);
+    writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
+
+    test(`${info.engine}: macOS discovery survives while unsupported platforms are excluded`, () => {
+      verifyDiagramNativePackage(directory, stage);
+      assert.ok(
+        !manifest.files.some(entry => /^!?(?:android|windows|scripts)(?:\/|$)/.test(entry))
+      );
+      assert.ok(manifest.files.includes('react-native.config.js'));
+      const podspec = readFileSync(path.join(stage, `${info.module}.podspec`), 'utf8');
+      assert.match(
+        podspec,
+        new RegExp(`macos/Frameworks/lib/libsupramark_${info.engine}_native\\.dylib`)
+      );
+      assert.match(podspec, /s\.source_files = "ios\/\*\.\{h,m,mm\}"/);
+      if (info.engine === 'plantuml') assert.match(podspec, /s\.libraries = "c\+\+", "expat", "z"/);
+      assert.deepEqual(readFileSync(path.join(repo, directory, 'README.md')), sourceReadme);
+    });
+
+    test(`${info.engine}: preserve real component licenses and copyright notices`, () => {
+      const upstream = readFileSync(path.resolve(repo, directory, '../../LICENSE'), 'utf8');
+      const notice = readFileSync(
+        path.join(stage, 'LICENSES', `${info.engine}-little.txt`),
+        'utf8'
+      );
+      const rootLicense = readFileSync(path.join(stage, 'LICENSE'), 'utf8');
+      assert.equal(notice, upstream);
+      assert.ok(rootLicense.includes(upstream));
+      assert.doesNotMatch(rootLicense, /<year>|<copyright holders>/);
+      if (info.engine === 'mermaid') {
+        assert.equal(readFileSync(path.join(stage, 'LICENSES/MIT.txt'), 'utf8'), upstream);
+      }
+      if (info.engine === 'plantuml') {
+        assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0 AND EPL-2.0');
+        assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
+        assert.match(rootLicense, /native library: Apache-2\.0/);
+        assert.match(rootLicense, /Bundled Graphviz library linked into the dylib: EPL-2\.0/);
+        assert.equal(sourceManifest.license, 'MPL-2.0');
+      }
+    });
+
+    if (info.engine === 'plantuml') {
+      test('plantuml: Graphviz notices pin the linked revision and source availability', () => {
+        // The redistributed license must be the pinned text, byte for byte.
+        const shipped = readFileSync(path.join(stage, 'LICENSES/graphviz-EPL-2.0.txt'));
+        assert.deepEqual(shipped, readFileSync(path.join(repo, 'LICENSES/EPL-2.0.txt')));
+        // Verbatim copy of the pinned upstream LICENSE/COPYING text.
+        assert.equal(
+          createHash('sha256').update(shipped).digest('hex'),
+          '0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303'
+        );
+        assert.match(shipped.toString(), /^Eclipse Public License - v 2\.0/);
+        const notice = readFileSync(path.join(stage, 'LICENSES/graphviz-NOTICE.txt'), 'utf8');
+        for (const required of [
+          graphviz.version,
+          graphviz.revision,
+          `${graphviz.source}.git`,
+          graphviz.patch,
+          'EPL-2.0 section 3.1',
+          `libsupramark_${info.engine}_native.dylib`,
+        ]) {
+          assert.ok(notice.includes(required), `notice is missing ${required}`);
+        }
+        assert.doesNotMatch(notice, /<revision>|<patch>|\bTBD\b/);
+      });
+
+      test('plantuml: Graphviz notice constants match the build inputs', () => {
+        assert.ok(existsSync(path.join(repo, graphviz.patch)));
+        const common = readFileSync(
+          path.join(repo, 'crates/graphviz-anywhere/scripts/common.sh'),
+          'utf8'
+        );
+        assert.ok(
+          common.includes(`GRAPHVIZ_VERSION="${graphviz.version}"`),
+          `Graphviz version drifted from ${graphviz.version}`
+        );
+        assert.ok(
+          common.includes(path.basename(graphviz.patch)),
+          `build no longer applies ${graphviz.patch}`
+        );
+        const submodule = execFileSync(
+          'git',
+          ['-C', repo, 'submodule', 'status', '--', 'crates/graphviz-anywhere/graphviz'],
+          { encoding: 'utf8' }
+        );
+        assert.ok(submodule.includes(graphviz.revision), `submodule pin drifted: ${submodule}`);
+      });
+    }
+
+    test(`${info.engine}: README imports stay at module scope and render parses in a Metro wrapper`, () => {
+      const readme = readFileSync(path.join(stage, 'README.md'), 'utf8');
+      assert.match(readme, /index\.macos\.js/);
+      assert.match(readme, /#build-prerequisites-monorepo-dev/);
+      assert.doesNotMatch(readme, /npm run prepare-native/);
+      const example = readme.match(/```ts\n([\s\S]*?)\n```/)?.[1];
+      assert.ok(example);
+      const parsed = ts.createSourceFile('index.macos.ts', example, ts.ScriptTarget.Latest, true);
+      assert.equal(parsed.statements.filter(ts.isImportDeclaration).length, 2);
+      assert.ok(parsed.statements.some(ts.isFunctionDeclaration));
+      assert.match(example, /void renderDiagram\(\)\.catch\(console\.error\)/);
+      assert.match(example, new RegExp(`engine: '${info.engine}'`));
+      const compiled = ts.transpileModule(example, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      });
+      assert.doesNotThrow(() => new Function('require', 'module', 'exports', compiled.outputText));
+    });
+
+    test(`${info.engine}: installed validation rejects every missing required asset`, () => {
+      for (const file of diagramNativeFiles(info)) {
+        const filename = path.resolve(stage, file);
+        assert.ok(filename.startsWith(stage + path.sep));
+        const bytes = readFileSync(filename);
+        unlinkSync(filename);
+        try {
+          assert.throws(
+            () => verifyDiagramNativePackage(directory, stage),
+            /Missing installed native asset/
+          );
+        } finally {
+          writeFileSync(filename, bytes);
+        }
+      }
+      verifyDiagramNativePackage(directory, stage);
+      assert.deepEqual(readFileSync(path.join(stage, dylib)), binary);
+    });
+
+    test(`${info.engine}: legacy-scope scan covers text without touching native binaries`, () => {
+      const filename = path.join(stage, 'src/index.ts');
+      writeFileSync(filename, "import '@supramark/engines/rn';\n");
+      try {
+        assert.throws(() => verifyDiagramNativePackage(directory, stage), /Legacy package scope/);
+      } finally {
+        writeFileSync(filename, 'export {};\n');
+      }
+      verifyDiagramNativePackage(directory, stage);
+      assert.deepEqual(readFileSync(path.join(stage, dylib)), binary);
+    });
+
+    test(`${info.engine}: npm pack includes config, shared bridge, notices and exact native paths`, () => {
+      const [packed] = JSON.parse(
+        execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', fixture], {
+          cwd: stage,
+          encoding: 'utf8',
+        })
+      ) as Array<{ files: Array<{ path: string }> }>;
+      const files = new Set(packed.files.map(file => file.path));
+      for (const file of diagramNativeFiles(info))
+        assert.ok(files.has(file), `Tarball is missing ${file}`);
+      for (const file of files) assert.doesNotMatch(file, /^(?:android|windows|scripts)\//);
+    });
+  }
+} finally {
+  assert.equal(path.dirname(fixture), realpathSync(tmpdir()));
+  assert.ok(path.basename(fixture).startsWith('supramark-npm-selftest-'));
+  rmSync(fixture, { recursive: true, force: true });
+}
+console.log(`\n${passed} passed, ${failures} failed`);
+process.exitCode = failures ? 1 : 0;
