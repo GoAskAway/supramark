@@ -33,6 +33,9 @@ const packagePaths = [
   'packages/engines',
   selectionPackage,
   'crates/supramark-markdown/packages/react-native',
+  'crates/d2-little/packages/react-native',
+  'crates/mermaid-little/packages/react-native',
+  'crates/plantuml-little/packages/react-native',
   'packages/renderers/rn',
 ];
 
@@ -340,6 +343,9 @@ function verify(output: string): void {
       path.join(fixture, 'index.js'),
       [
         "import '@goaskaway/supramark-markdown-native-rn';",
+        "import '@goaskaway/supramark-d2-native-rn';",
+        "import '@goaskaway/supramark-mermaid-native-rn';",
+        "import '@goaskaway/supramark-plantuml-native-rn';",
         "import { parse } from '@goaskaway/supramark-core/rn';",
         "import { Supramark } from '@goaskaway/supramark-rn';",
         'export { parse, Supramark };',
@@ -396,7 +402,61 @@ runBuild(config, { entry: 'index.js', platform: 'ios', dev: false, minify: false
     if (!bundle.includes('RN runtime requires native markdown parser adapter.')) {
       throw new Error('The Metro smoke bundle did not select the native Markdown loader');
     }
-    console.log('Installed tarballs and verified the React Native Markdown bundle');
+    for (const nativeModule of [
+      'SupramarkD2Native',
+      'SupramarkMermaidNative',
+      'SupramarkPlantumlNative',
+    ]) {
+      if (!bundle.includes(nativeModule)) {
+        throw new Error(`The Metro smoke bundle is missing ${nativeModule}`);
+      }
+    }
+    writeFileSync(
+      path.join(fixture, 'native-registry.test.js'),
+      `import { expect, mock, test } from 'bun:test';
+
+const calls = [];
+const nativeModule = engine => ({
+  render: async source => {
+    calls.push([engine, source]);
+    return '<svg data-engine="' + engine + '"></svg>';
+  },
+  getVersion: async () => 'test',
+});
+mock.module('react-native', () => ({
+  NativeModules: {
+    SupramarkD2Native: nativeModule('d2'),
+    SupramarkMermaidNative: nativeModule('mermaid'),
+    SupramarkPlantumlNative: nativeModule('plantuml'),
+  },
+  Platform: { select: options => options.macos ?? options.default },
+  TurboModuleRegistry: { getEnforcing() { throw new Error('Use the bridge in this test'); } },
+}));
+
+const { createReactNativeDiagramEngine, listNativeEngines } =
+  await import('@goaskaway/supramark-engines/rn');
+await import('@goaskaway/supramark-d2-native-rn');
+await import('@goaskaway/supramark-mermaid-native-rn');
+await import('@goaskaway/supramark-plantuml-native-rn');
+
+test('published adapters register with the renderer engine', async () => {
+  expect(listNativeEngines().sort()).toEqual(['d2', 'mermaid', 'plantuml']);
+  const engine = createReactNativeDiagramEngine();
+  for (const name of ['d2', 'mermaid', 'plantuml']) {
+    const result = await engine.render({ engine: name, code: 'test source' });
+    expect(result.success).toBe(true);
+    expect(result.payload).toBe('<svg data-engine="' + name + '"></svg>');
+  }
+  expect(calls).toEqual([
+    ['d2', 'test source'],
+    ['mermaid', 'test source'],
+    ['plantuml', 'test source'],
+  ]);
+});
+`
+    );
+    execFileSync('bun', ['test', 'native-registry.test.js'], { cwd: fixture, stdio: 'inherit' });
+    console.log('Installed tarballs and verified the React Native Markdown and diagram bundle');
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
