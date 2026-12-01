@@ -23,14 +23,14 @@ if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
 const selectionPackage = 'packages/renderers/rn-selection';
 const selectionMacOSDirectory = 'native/macos';
 const diagramNativePackages = new Map([
-  ['crates/d2-little/packages/react-native', { engine: 'd2', example: 'a -> b' }],
+  ['crates/d2-little/packages/react-native', { engine: 'd2', label: 'D2', example: 'a -> b' }],
   [
     'crates/mermaid-little/packages/react-native',
-    { engine: 'mermaid', example: 'flowchart TD\nA-->B' },
+    { engine: 'mermaid', label: 'Mermaid', example: 'flowchart TD\nA-->B' },
   ],
   [
     'crates/plantuml-little/packages/react-native',
-    { engine: 'plantuml', example: '@startuml\nAlice -> Bob: hi\n@enduml' },
+    { engine: 'plantuml', label: 'PlantUML', example: '@startuml\nAlice -> Bob: hi\n@enduml' },
   ],
 ]);
 const packagePaths = [
@@ -52,6 +52,7 @@ type Dependencies = Record<string, string>;
 type Manifest = {
   name: string;
   version: string;
+  description?: string;
   private?: boolean;
   dependencies?: Dependencies;
   optionalDependencies?: Dependencies;
@@ -156,6 +157,15 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     manifest.types = 'src/index.ts';
     manifest['react-native'] = 'src/index.ts';
     delete manifest.module;
+  }
+  const diagramNative = diagramNativePackages.get(pkg.directory);
+  if (diagramNative) {
+    // These tarballs only carry macOS binaries, so the registry entry must not
+    // repeat the monorepo description that promises every platform.
+    manifest.description =
+      `React Native native adapter that renders ${diagramNative.label} diagrams to SVG. ` +
+      'macOS arm64 and x86_64 binaries are included; iOS, Android and Windows binaries ' +
+      'must be built from source.';
   }
   return manifest;
 }
@@ -286,7 +296,7 @@ function pack(output: string): void {
           [
             `# ${pkg.name}`,
             '',
-            `React Native native adapter for rendering ${diagramNative.engine} diagrams to SVG.`,
+            `React Native native adapter for rendering ${diagramNative.label} diagrams to SVG.`,
             '',
             'This release includes macOS arm64 and x86_64 native binaries, headers, and a CocoaPods podspec.',
             'Prebuilt iOS, Android, and Windows binaries are not included in this release.',
