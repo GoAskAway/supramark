@@ -127,10 +127,13 @@ Long term:
 ## npm release
 
 The **Supramark npm Release** workflow packages the React Native renderer,
-Markdown parser and their dependencies for the `@goaskaway` organization.
-The native packages ship arm64 and x86_64 macOS dylibs. Consumers use
-`@goaskaway/supramark-rn`, `@goaskaway/supramark-core/rn` and
-`@goaskaway/supramark-markdown-native-rn`.
+Markdown parser, native diagram adapters and their dependencies for the
+`@goaskaway` organization. The native packages ship arm64 and x86_64 macOS
+dylibs. Consumers use `@goaskaway/supramark-rn`, `@goaskaway/supramark-core/rn`
+and `@goaskaway/supramark-markdown-native-rn`; importing
+`@goaskaway/supramark-d2-native-rn`, `@goaskaway/supramark-mermaid-native-rn`
+or `@goaskaway/supramark-plantuml-native-rn` registers that diagram engine's
+native adapter with `@goaskaway/supramark-engines/rn`.
 
 - Run `bun scripts/npm-release.ts plan` to list the package names and versions.
 - Run the workflow manually to build and test the tarballs without publishing.
