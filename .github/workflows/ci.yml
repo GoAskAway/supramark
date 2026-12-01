@@ -106,6 +106,12 @@ jobs:
         if: always()
         run: bun run lint:scripts
 
+      - name: Validate npm release plan and packaging regressions
+        if: always()
+        run: |
+          bun scripts/npm-release.ts plan
+          bun scripts/npm-release.selftest.ts
+
       # The examples get type-checked nowhere else in CI. Their root tsconfig is
       # a solution file (`files: []` plus references), so `tsc -p` exits 0
       # without checking anything — the gate has to use build mode. Runs in the

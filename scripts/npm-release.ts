@@ -13,6 +13,13 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
+import {
+  diagramNativeFiles,
+  diagramNativeLicense,
+  diagramNativePackages,
+  stageDiagramNativePackage,
+  verifyDiagramNativePackage,
+} from './npm-release-native';
 
 const repo = path.resolve(import.meta.dir, '..');
 const releaseCandidate = process.env.SUPRAMARK_NPM_RC;
@@ -22,17 +29,6 @@ if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
 
 const selectionPackage = 'packages/renderers/rn-selection';
 const selectionMacOSDirectory = 'native/macos';
-const diagramNativePackages = new Map([
-  ['crates/d2-little/packages/react-native', { engine: 'd2', label: 'D2', example: 'a -> b' }],
-  [
-    'crates/mermaid-little/packages/react-native',
-    { engine: 'mermaid', label: 'Mermaid', example: 'flowchart TD\nA-->B' },
-  ],
-  [
-    'crates/plantuml-little/packages/react-native',
-    { engine: 'plantuml', label: 'PlantUML', example: '@startuml\nAlice -> Bob: hi\n@enduml' },
-  ],
-]);
 const packagePaths = [
   'crates/supramark-markdown/packages/web',
   'crates/graphviz-anywhere/packages/web',
@@ -53,6 +49,7 @@ type Manifest = {
   name: string;
   version: string;
   description?: string;
+  license?: string;
   private?: boolean;
   dependencies?: Dependencies;
   optionalDependencies?: Dependencies;
@@ -160,6 +157,13 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
   }
   const diagramNative = diagramNativePackages.get(pkg.directory);
   if (diagramNative) {
+    if (pkg.manifest.license !== diagramNative.wrapperLicense) {
+      throw new Error(`${pkg.name}: wrapper license changed; review native license scoping`);
+    }
+    // SPDX AND describes separately licensed bundled components, not relicensing.
+    manifest.license = diagramNativeLicense(diagramNative);
+    // This release verifies RN 0.81's platform-aware CocoaPods autolinking.
+    manifest.peerDependencies = { ...manifest.peerDependencies, 'react-native': '>=0.81.0' };
     // These tarballs only carry macOS binaries, so the registry entry must not
     // repeat the monorepo description that promises every platform.
     manifest.description =
@@ -225,6 +229,7 @@ function pack(output: string): void {
   try {
     for (const [index, pkg] of packages.entries()) {
       const source = path.join(repo, pkg.directory);
+      const diagramNative = diagramNativePackages.get(pkg.directory);
       const stage = path.join(staging, String(index));
       mkdirSync(stage);
       for (const entry of [
@@ -236,8 +241,15 @@ function pack(output: string): void {
         'windows',
         'react-native.config.js',
       ]) {
+        if (diagramNative && ['android', 'windows'].includes(entry)) continue;
         const input = path.join(source, entry);
-        if (existsSync(input)) cpSync(input, path.join(stage, entry), { recursive: true });
+        if (existsSync(input)) {
+          cpSync(input, path.join(stage, entry), {
+            recursive: true,
+            filter: filename =>
+              !diagramNative || !/^ios\/Frameworks(?:\/|$)/.test(path.relative(source, filename)),
+          });
+        }
       }
       for (const entry of readdirSync(source)) {
         if (/\.podspec$|^README|^LICEN[CS]E/i.test(entry)) {
@@ -246,7 +258,11 @@ function pack(output: string): void {
       }
       if (!existsSync(path.join(stage, 'LICENSE')))
         cpSync(path.join(repo, 'LICENSE'), path.join(stage, 'LICENSE'));
-      cpSync(path.join(repo, 'LICENSES'), path.join(stage, 'LICENSES'), { recursive: true });
+      if (diagramNative) {
+        mkdirSync(path.join(stage, 'LICENSES'), { recursive: true });
+      } else {
+        cpSync(path.join(repo, 'LICENSES'), path.join(stage, 'LICENSES'), { recursive: true });
+      }
       const manifest = createPublishManifest(pkg);
       manifest.files ??= ['src', 'dist', '!**/__tests__', '!**/*.test.*', '!**/*.spec.*'];
       manifest.files = [...manifest.files, 'LICENSES'];
@@ -284,47 +300,16 @@ function pack(output: string): void {
       }
       rewriteDirectory(path.join(stage, 'src'), true);
       rewriteDirectory(path.join(stage, 'dist'), false);
-      const diagramNative = diagramNativePackages.get(pkg.directory);
       if (diagramNative) {
         const entry = path.join(stage, 'src/index.ts');
         const source = readFileSync(entry, 'utf8')
           .replaceAll(pkg.manifest.name, pkg.name)
           .replaceAll('@supramark/engines', '@goaskaway/supramark-engines');
         writeFileSync(entry, source);
-        writeFileSync(
-          path.join(stage, 'README.md'),
-          [
-            `# ${pkg.name}`,
-            '',
-            `React Native native adapter for rendering ${diagramNative.label} diagrams to SVG.`,
-            '',
-            'This release includes macOS arm64 and x86_64 native binaries, headers, and a CocoaPods podspec.',
-            'Prebuilt iOS, Android, and Windows binaries are not included in this release.',
-            '',
-            'Install the adapter alongside the matching Supramark packages:',
-            '',
-            '```sh',
-            `npm install ${pkg.name}@${pkg.version}`,
-            '```',
-            '',
-            'Import it at app startup to register the adapter with the shared RN engine:',
-            '',
-            '```ts',
-            `import '${pkg.name}';`,
-            "import { createReactNativeDiagramEngine } from '@goaskaway/supramark-engines/rn';",
-            '',
-            'const engine = createReactNativeDiagramEngine();',
-            `const result = await engine.render({ engine: '${diagramNative.engine}', code: ${JSON.stringify(diagramNative.example)} });`,
-            'if (!result.success) throw new Error(result.payload);',
-            'console.log(result.payload); // SVG',
-            '```',
-            '',
-            'Run `pod install` for the macOS app and rebuild it after installing the package.',
-            '',
-          ].join('\n')
-        );
+        stageDiagramNativePackage(repo, pkg.directory, stage, manifest);
       }
       writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+      if (diagramNative) verifyDiagramNativePackage(pkg.directory, stage);
 
       const result = execFileSync(
         'npm',
@@ -370,6 +355,16 @@ function pack(output: string): void {
       ) {
         throw new Error(`${manifest.name}: missing Wasm binary in tarball`);
       }
+      if (diagramNative) {
+        for (const file of diagramNativeFiles(diagramNative)) {
+          if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
+        }
+        for (const file of files) {
+          if (/^(?:android|windows|scripts)(?:\/|$)|^ios\/Frameworks(?:\/|$)/.test(file)) {
+            throw new Error(`${manifest.name}: unsupported native artifact in tarball: ${file}`);
+          }
+        }
+      }
       tarballs.push({ name: packed.name, version: packed.version, filename: packed.filename });
       console.log(`Packed ${packed.name}@${packed.version}`);
     }
@@ -390,6 +385,9 @@ function verify(output: string): void {
         tarballs.map(tarball => [tarball.name, `file:${path.join(output, tarball.filename)}`])
       ),
       '@react-native/metro-config': '0.81.5',
+      '@react-native-community/cli-config': '20.0.2',
+      '@react-native-community/cli-platform-ios': '20.0.2',
+      '@react-native-community/cli-platform-android': '20.0.2',
       react: '19.1.0',
       'react-native': '0.81.5',
       'react-native-svg': '15.15.3',
@@ -431,6 +429,91 @@ function verify(output: string): void {
       }
     }
     execFileSync('ruby', ['-c', path.join(selectionPod, selectionPodspec)], { stdio: 'inherit' });
+    for (const pkg of packages.filter(pkg => pkg.directory.endsWith('/packages/react-native'))) {
+      execFileSync(
+        'node',
+        [
+          path.join(repo, 'scripts/verify-macos-native-packages.js'),
+          '--package-root',
+          path.join(fixture, 'node_modules', pkg.name),
+        ],
+        { stdio: 'inherit' }
+      );
+    }
+    for (const [directory, info] of diagramNativePackages) {
+      const pkg = packages.find(pkg => pkg.directory === directory)!;
+      const installed = path.join(fixture, 'node_modules', pkg.name);
+      verifyDiagramNativePackage(directory, installed);
+      const notice = readFileSync(path.join(installed, 'LICENSES', `${info.engine}-little.txt`));
+      if (!notice.equals(readFileSync(path.resolve(repo, directory, '../../LICENSE')))) {
+        throw new Error(`${pkg.name}: original native license/copyright notice changed`);
+      }
+      const podspec = path.join(installed, `${info.module}.podspec`);
+      execFileSync('ruby', ['-c', podspec], { stdio: 'inherit' });
+      // RN macOS CocoaPods uses platforms.ios to find pods, then checks the
+      // podspec's supported platforms. Disabling ios discovery would break macOS.
+      const spec = JSON.parse(execFileSync('pod', ['ipc', 'spec', podspec], { encoding: 'utf8' }));
+      if (JSON.stringify(spec.platforms) !== JSON.stringify({ osx: '11.0' })) {
+        throw new Error(`${pkg.name}: the published pod must support macOS and exclude iOS`);
+      }
+      const readme = readFileSync(path.join(installed, 'README.md'), 'utf8');
+      const example = readme.match(/```ts\n([\s\S]*?)\n```/)?.[1];
+      if (!example) throw new Error(`${pkg.name}: missing runnable README example`);
+      writeFileSync(path.join(fixture, `readme-${info.engine}.js`), example);
+      writeFileSync(
+        path.join(fixture, 'index.js'),
+        readFileSync(path.join(fixture, 'index.js'), 'utf8') +
+          `\nimport './readme-${info.engine}';\n`
+      );
+    }
+    writeFileSync(
+      path.join(fixture, 'autolinking.cjs'),
+      `const assert = require('node:assert/strict');
+const path = require('node:path');
+const loadConfig = require('@react-native-community/cli-config').default;
+const config = loadConfig({ projectRoot: __dirname });
+const names = ${JSON.stringify([...diagramNativePackages.values()].map(info => `@goaskaway/supramark-${info.engine}-native-rn`))};
+for (const name of names) {
+  const platforms = config.dependencies[name].platforms;
+  assert.equal(platforms.android, null, name + ': Android autolinking must be disabled');
+  assert.ok(platforms.ios?.podspecPath, name + ': macOS CocoaPods must still discover the pod');
+  assert.equal(path.dirname(platforms.ios.podspecPath), path.join(__dirname, 'node_modules', name));
+}
+require('node:fs').writeFileSync(path.join(__dirname, 'autolinking.json'), JSON.stringify({
+  reactNativePath: config.reactNativePath,
+  project: { ios: { sourceDir: __dirname } },
+  dependencies: Object.fromEntries(names.map(name => [name, config.dependencies[name]])),
+}));
+console.log('Verified installed RN autolinking configuration and macOS pod discovery');
+`
+    );
+    execFileSync('node', ['autolinking.cjs'], { cwd: fixture, stdio: 'inherit' });
+    // Evaluate the real CocoaPods discovery path without resolving/building an app.
+    // Both RN and RN macOS read platforms.ios, then filter using the podspec.
+    writeFileSync(
+      path.join(fixture, 'Podfile'),
+      `require_relative 'node_modules/react-native/scripts/cocoapods/autolinking'
+config_command = ['node', '-e', 'process.stdout.write(require("node:fs").readFileSync(process.argv[1], "utf8"))', File.join(__dir__, 'autolinking.json')]
+expected = JSON.parse(File.read(File.join(__dir__, 'autolinking.json')))['dependencies'].keys.sort
+
+target 'UnsupportedIOS' do
+  platform :ios, '15.1'
+  found = list_native_modules!(config_command)[:ios_packages]
+  raise 'macOS-only diagram pods must be skipped on iOS' unless found.empty?
+end
+
+target 'SupportedMacOS' do
+  platform :osx, '11.0'
+  found = list_native_modules!(config_command)[:ios_packages].map { |package| package[:name] }.sort
+  raise 'macOS must discover all three installed diagram pods' unless found == expected
+end
+`
+    );
+    execFileSync('pod', ['ipc', 'podfile', path.join(fixture, 'Podfile')], {
+      cwd: fixture,
+      encoding: 'utf8',
+    });
+    console.log('Verified CocoaPods skips diagram pods on iOS and discovers all three on macOS');
     execFileSync(
       'node',
       [
@@ -458,6 +541,9 @@ runBuild(config, { entry: 'index.js', platform: 'ios', dev: false, minify: false
     );
     execFileSync('node', ['bundle.cjs'], { cwd: fixture, stdio: 'inherit' });
     const bundle = readFileSync(path.join(fixture, 'index.bundle.js'), 'utf8');
+    // Parse Metro's synchronous module wrappers, including the README examples.
+    // A top-level await can survive transformation but makes this bundle invalid.
+    new Function(bundle);
     if (!bundle.includes('RN runtime requires native markdown parser adapter.')) {
       throw new Error('The Metro smoke bundle did not select the native Markdown loader');
     }

@@ -128,14 +128,31 @@ function selectPackages() {
   const selected = NATIVE_PACKAGES.find(
     entry => path.resolve(REPO_ROOT, entry.root) === requestedRoot
   );
-  if (!selected) throw new Error(`unknown native package root: ${requestedRoot}`);
-  return [selected];
+  if (selected) return [selected];
+
+  // Release verification runs against installed tarballs, not just workspaces.
+  // Match the known published package identity before accepting an external root.
+  const manifestPath = path.join(requestedRoot, 'package.json');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const installed = NATIVE_PACKAGES.find(entry => {
+      const source = JSON.parse(
+        fs.readFileSync(path.join(REPO_ROOT, entry.root, 'package.json'), 'utf8')
+      );
+      const publishedName = source.name
+        .replace('@actrium/', '@goaskaway/')
+        .replace('@supramark/', '@goaskaway/supramark-');
+      return manifest.name === publishedName;
+    });
+    if (installed) return [{ ...installed, packageRoot: requestedRoot }];
+  }
+  throw new Error(`unknown native package root: ${requestedRoot}`);
 }
 
 // Validate files, universal architectures, package inclusion and the single
 // root-level podspec that React Native autolinking discovers.
 function verifyPackage(entry) {
-  const packageRoot = path.join(REPO_ROOT, entry.root);
+  const packageRoot = entry.packageRoot || path.join(REPO_ROOT, entry.root);
   const dylibPath = path.join(packageRoot, 'macos', 'Frameworks', 'lib', entry.dylib);
   const headerPath = path.join(packageRoot, 'macos', 'Frameworks', 'include', entry.header);
   const podspecPath = path.join(packageRoot, entry.podspec);
