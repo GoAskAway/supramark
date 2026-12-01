@@ -22,6 +22,17 @@ if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
 
 const selectionPackage = 'packages/renderers/rn-selection';
 const selectionMacOSDirectory = 'native/macos';
+const diagramNativePackages = new Map([
+  ['crates/d2-little/packages/react-native', { engine: 'd2', example: 'a -> b' }],
+  [
+    'crates/mermaid-little/packages/react-native',
+    { engine: 'mermaid', example: 'flowchart TD\nA-->B' },
+  ],
+  [
+    'crates/plantuml-little/packages/react-native',
+    { engine: 'plantuml', example: '@startuml\nAlice -> Bob: hi\n@enduml' },
+  ],
+]);
 const packagePaths = [
   'crates/supramark-markdown/packages/web',
   'crates/graphviz-anywhere/packages/web',
@@ -33,9 +44,7 @@ const packagePaths = [
   'packages/engines',
   selectionPackage,
   'crates/supramark-markdown/packages/react-native',
-  'crates/d2-little/packages/react-native',
-  'crates/mermaid-little/packages/react-native',
-  'crates/plantuml-little/packages/react-native',
+  ...diagramNativePackages.keys(),
   'packages/renderers/rn',
 ];
 
@@ -265,6 +274,46 @@ function pack(output: string): void {
       }
       rewriteDirectory(path.join(stage, 'src'), true);
       rewriteDirectory(path.join(stage, 'dist'), false);
+      const diagramNative = diagramNativePackages.get(pkg.directory);
+      if (diagramNative) {
+        const entry = path.join(stage, 'src/index.ts');
+        const source = readFileSync(entry, 'utf8')
+          .replaceAll(pkg.manifest.name, pkg.name)
+          .replaceAll('@supramark/engines', '@goaskaway/supramark-engines');
+        writeFileSync(entry, source);
+        writeFileSync(
+          path.join(stage, 'README.md'),
+          [
+            `# ${pkg.name}`,
+            '',
+            `React Native native adapter for rendering ${diagramNative.engine} diagrams to SVG.`,
+            '',
+            'This release includes macOS arm64 and x86_64 native binaries, headers, and a CocoaPods podspec.',
+            'Prebuilt iOS, Android, and Windows binaries are not included in this release.',
+            '',
+            'Install the adapter alongside the matching Supramark packages:',
+            '',
+            '```sh',
+            `npm install ${pkg.name}@${pkg.version}`,
+            '```',
+            '',
+            'Import it at app startup to register the adapter with the shared RN engine:',
+            '',
+            '```ts',
+            `import '${pkg.name}';`,
+            "import { createReactNativeDiagramEngine } from '@goaskaway/supramark-engines/rn';",
+            '',
+            'const engine = createReactNativeDiagramEngine();',
+            `const result = await engine.render({ engine: '${diagramNative.engine}', code: ${JSON.stringify(diagramNative.example)} });`,
+            'if (!result.success) throw new Error(result.payload);',
+            'console.log(result.payload); // SVG',
+            '```',
+            '',
+            'Run `pod install` for the macOS app and rebuild it after installing the package.',
+            '',
+          ].join('\n')
+        );
+      }
       writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 
       const result = execFileSync(
