@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,6 +20,7 @@ import {
   diagramNativeFiles,
   diagramNativeLicense,
   diagramNativePackages,
+  graphviz,
   stageDiagramNativePackage,
   verifyDiagramNativePackage,
 } from './npm-release-native';
@@ -126,12 +129,61 @@ try {
         assert.equal(readFileSync(path.join(stage, 'LICENSES/MIT.txt'), 'utf8'), upstream);
       }
       if (info.engine === 'plantuml') {
-        assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0');
+        assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0 AND EPL-2.0');
         assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
         assert.match(rootLicense, /native library: Apache-2\.0/);
+        assert.match(rootLicense, /Bundled Graphviz library linked into the dylib: EPL-2\.0/);
         assert.equal(sourceManifest.license, 'MPL-2.0');
       }
     });
+
+    if (info.engine === 'plantuml') {
+      test('plantuml: Graphviz notices pin the linked revision and source availability', () => {
+        // The redistributed license must be the pinned text, byte for byte.
+        const shipped = readFileSync(path.join(stage, 'LICENSES/graphviz-EPL-2.0.txt'));
+        assert.deepEqual(shipped, readFileSync(path.join(repo, 'LICENSES/EPL-2.0.txt')));
+        // Verbatim copy of the pinned upstream LICENSE/COPYING text.
+        assert.equal(
+          createHash('sha256').update(shipped).digest('hex'),
+          '0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303'
+        );
+        assert.match(shipped.toString(), /^Eclipse Public License - v 2\.0/);
+        const notice = readFileSync(path.join(stage, 'LICENSES/graphviz-NOTICE.txt'), 'utf8');
+        for (const required of [
+          graphviz.version,
+          graphviz.revision,
+          `${graphviz.source}.git`,
+          graphviz.patch,
+          'EPL-2.0 section 3.1',
+          `libsupramark_${info.engine}_native.dylib`,
+        ]) {
+          assert.ok(notice.includes(required), `notice is missing ${required}`);
+        }
+        assert.doesNotMatch(notice, /<revision>|<patch>|\bTBD\b/);
+      });
+
+      test('plantuml: Graphviz notice constants match the build inputs', () => {
+        assert.ok(existsSync(path.join(repo, graphviz.patch)));
+        const common = readFileSync(
+          path.join(repo, 'crates/graphviz-anywhere/scripts/common.sh'),
+          'utf8'
+        );
+        assert.ok(
+          common.includes(`GRAPHVIZ_VERSION="${graphviz.version}"`),
+          `Graphviz version drifted from ${graphviz.version}`
+        );
+        assert.ok(
+          common.includes(path.basename(graphviz.patch)),
+          `build no longer applies ${graphviz.patch}`
+        );
+        const submodule = execFileSync(
+          'git',
+          ['-C', repo, 'submodule', 'status', '--', 'crates/graphviz-anywhere/graphviz'],
+          { encoding: 'utf8' }
+        );
+        assert.ok(submodule.includes(graphviz.revision), `submodule pin drifted: ${submodule}`);
+      });
+    }
 
     test(`${info.engine}: README imports stay at module scope and render parses in a Metro wrapper`, () => {
       const readme = readFileSync(path.join(stage, 'README.md'), 'utf8');

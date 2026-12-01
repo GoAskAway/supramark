@@ -3,7 +3,44 @@ import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'no
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-export const diagramNativePackages = new Map([
+// Graphviz is statically linked into the PlantUML dylib, and our build applies
+// one local patch to that pinned revision. Redistributing the binary therefore
+// needs the EPL-2.0 text plus a notice describing the modification and how to
+// obtain the corresponding source (EPL-2.0 section 3.1). The selftest asserts
+// these constants against the build inputs so the notices cannot drift.
+export type BundledComponent = {
+  name: string;
+  label: string;
+  version: string;
+  revision: string;
+  license: string;
+  source: string;
+  homepage: string;
+  patch: string;
+};
+
+export const graphviz: BundledComponent = {
+  name: 'graphviz',
+  label: 'Graphviz',
+  version: '14.1.5',
+  revision: '281ac389771fee9357bb40201ccf680a3d9d97d4',
+  license: 'EPL-2.0',
+  source: 'https://gitlab.com/graphviz/graphviz',
+  homepage: 'https://graphviz.org',
+  patch: 'crates/graphviz-anywhere/patches/0001-dotgen-dotsplines-rank-guards.patch',
+};
+
+export type DiagramNativePackage = {
+  engine: string;
+  label: string;
+  module: string;
+  example: string;
+  wrapperLicense: string;
+  nativeLicense: string;
+  bundled?: BundledComponent;
+};
+
+export const diagramNativePackages = new Map<string, DiagramNativePackage>([
   [
     'crates/d2-little/packages/react-native',
     {
@@ -36,17 +73,17 @@ export const diagramNativePackages = new Map([
       wrapperLicense: 'MPL-2.0',
       // packages/native/Cargo.toml and UPSTREAM.md select Apache-2.0 for our builds.
       nativeLicense: 'Apache-2.0',
+      bundled: graphviz,
     },
   ],
 ]);
 
-type DiagramNativePackage = NonNullable<ReturnType<typeof diagramNativePackages.get>>;
 type NativeManifest = { name: string; version: string; license?: string; files?: string[] };
 
 export function diagramNativeLicense(info: DiagramNativePackage): string {
-  return info.wrapperLicense === info.nativeLicense
-    ? info.wrapperLicense
-    : `${info.wrapperLicense} AND ${info.nativeLicense}`;
+  const licenses = [info.wrapperLicense, info.nativeLicense];
+  if (info.bundled) licenses.push(info.bundled.license);
+  return [...new Set(licenses)].join(' AND ');
 }
 
 export function diagramNativeFiles(info: DiagramNativePackage): string[] {
@@ -59,7 +96,50 @@ export function diagramNativeFiles(info: DiagramNativePackage): string[] {
     'react-native.config.js',
     'LICENSE',
     `LICENSES/${info.engine}-little.txt`,
+    ...(info.bundled
+      ? [
+          `LICENSES/${info.bundled.name}-${info.bundled.license}.txt`,
+          `LICENSES/${info.bundled.name}-NOTICE.txt`,
+        ]
+      : []),
   ];
+}
+
+// EPL-2.0 section 3.1 requires the distributed binary to come with a statement
+// that the corresponding source is available and how to obtain it.
+function bundledNotice(info: DiagramNativePackage): string {
+  const bundled = info.bundled!;
+  return `Bundled ${bundled.label} component of ${info.engine}-little
+=================================================
+
+${bundled.label} ${bundled.version} is statically linked into
+libsupramark_${info.engine}_native.dylib. The build applies one local patch to
+the pinned upstream revision before linking.
+
+Project:   ${bundled.label} (${bundled.homepage})
+Version:   ${bundled.version}
+Upstream:  ${bundled.source}
+Revision:  ${bundled.revision}
+License:   Eclipse Public License 2.0 (${bundled.license});
+           see ${bundled.name}-${bundled.license}.txt
+Patch:     ${path.basename(bundled.patch)} (lib/dotgen/dotsplines.c)
+
+Corresponding source (EPL-2.0 section 3.1)
+------------------------------------------
+
+The source for the ${bundled.label} code in this package is the upstream
+revision above with that one patch applied, available under ${bundled.license}.
+To obtain it:
+
+  git clone ${bundled.source}.git graphviz
+  git -C graphviz checkout ${bundled.revision}
+  # SRC is a clone of https://github.com/GoAskAway/supramark
+  git -C graphviz apply "\${SRC}/${bundled.patch}"
+
+The Supramark source repository also carries the build recipe that produces the
+linked archive: crates/graphviz-anywhere/scripts/build-macos.sh and
+scripts/build-macos-xcframeworks.sh.
+`;
 }
 
 export function stageDiagramNativePackage(
@@ -130,6 +210,16 @@ end
       path.join(stage, 'LICENSES', `${license}.txt`)
     );
   }
+  if (info.bundled) {
+    cpSync(
+      path.join(repo, 'LICENSES', `${info.bundled.license}.txt`),
+      path.join(stage, 'LICENSES', `${info.bundled.name}-${info.bundled.license}.txt`)
+    );
+    writeFileSync(
+      path.join(stage, 'LICENSES', `${info.bundled.name}-NOTICE.txt`),
+      bundledNotice(info)
+    );
+  }
   const upstreamLicense = readFileSync(path.resolve(repo, directory, '../../LICENSE'), 'utf8');
   cpSync(
     path.resolve(repo, directory, '../../LICENSE'),
@@ -147,7 +237,12 @@ end
       [
         `React Native wrapper code: ${info.wrapperLicense}.`,
         `Bundled ${info.engine}-little native library: ${info.nativeLicense}, selected from its upstream multi-license options.`,
-        'These licenses apply to separate components; neither component is relicensed.',
+        ...(info.bundled
+          ? [
+              `Bundled ${info.bundled.label} library linked into the dylib: ${info.bundled.license}; see LICENSES/${info.bundled.name}-NOTICE.txt for the pinned revision and how to obtain the corresponding source.`,
+            ]
+          : []),
+        'These licenses apply to separate components; no component is relicensed.',
         '',
         `--- React Native wrapper (${info.wrapperLicense}) ---`,
         readFileSync(path.join(repo, 'LICENSES', `${info.wrapperLicense}.txt`), 'utf8'),
@@ -213,6 +308,12 @@ end
       '',
       `The React Native wrapper is licensed under ${info.wrapperLicense}. The bundled native library uses ${info.nativeLicense}.`,
       `See LICENSE for the component-specific scope and LICENSES/${info.engine}-little.txt for the original native-library license and copyright notices.`,
+      ...(info.bundled
+        ? [
+            `The ${info.bundled.label} code linked into the dylib is licensed under ${info.bundled.license}.`,
+            `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
+          ]
+        : []),
       '',
     ].join('\n')
   );
@@ -253,6 +354,28 @@ export function verifyDiagramNativePackage(directory: string, packageRoot: strin
   assert.doesNotMatch(podspec, /s\.ios\.|xcframework/);
   const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   assert.equal(manifest.license, diagramNativeLicense(info));
+  if (info.bundled) {
+    const componentLicense = readFileSync(
+      path.join(packageRoot, 'LICENSES', `${info.bundled.name}-${info.bundled.license}.txt`),
+      'utf8'
+    );
+    assert.match(componentLicense, /^Eclipse Public License - v 2\.0/);
+    assert.match(componentLicense, /3\. REQUIREMENTS/);
+    assert.match(componentLicense, /accurate notices of copyright ownership\.\s*$/);
+    const notice = readFileSync(
+      path.join(packageRoot, 'LICENSES', `${info.bundled.name}-NOTICE.txt`),
+      'utf8'
+    );
+    for (const required of [
+      info.bundled.version,
+      info.bundled.revision,
+      info.bundled.source,
+      info.bundled.patch,
+      'EPL-2.0 section 3.1',
+    ]) {
+      assert.ok(notice.includes(required), `${info.engine}: notice must document ${required}`);
+    }
+  }
 
   // Scan only known text formats. Native binaries must never be decoded or rewritten.
   for (const entry of readdirSync(packageRoot, { recursive: true, withFileTypes: true })) {
