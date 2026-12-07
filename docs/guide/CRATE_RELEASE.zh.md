@@ -84,7 +84,7 @@ bun run crate:selftest          # 脚本自测（`bun run quality` 会跑）
 2. **每个成员的版本与 `Cargo.lock` 一致**，避免 bump 把 lock 留给下一个 PR 去更新。
 3. **打包内容发生变化的 crate，版本号与基线不同，且不在 crates.io 上**。这一条才是让「修复合并」等于「修复发版」的部分。
 
-只改文档、测试、benches、examples 不要求 bump。确实不需要发版的改动，给 PR 打 `release:skip` 标签即可跳过整步。
+只改文档、测试、benches、examples 不要求 bump。各 crate 下的 `packages/react-native/` 适配器走独立的 npm 发布流程，也不要求 bump Rust crate。确实不需要发版的改动，给 PR 打 `release:skip` 标签即可跳过整步。
 
 ## 手工发布
 
