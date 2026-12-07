@@ -16,9 +16,9 @@ for abi in "$@"; do
   graphviz_args+=(--abi "$abi")
 done
 
-# PlantUML loads its own Graphviz library even in apps using the separate DOT adapter.
+# PlantUML uses Graphviz HTML labels to locate relationship text.
 ANDROID_API=24 GRAPHVIZ_ANDROID_SONAME="$graphviz_soname" INSTALL_DIR="$graphviz_output" \
-  bash crates/graphviz-anywhere/scripts/build-android.sh "${graphviz_args[@]}"
+  bash crates/graphviz-anywhere/scripts/build-android.sh --with-expat "${graphviz_args[@]}"
 
 native_output="$repo/target/android-diagram-native"
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=16384,-z,common-page-size=16384"

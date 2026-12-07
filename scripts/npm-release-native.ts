@@ -80,10 +80,11 @@ export const diagramNativePackages = new Map<string, DiagramNativePackage>([
 
 type NativeManifest = { name: string; version: string; license?: string; files?: string[] };
 const androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
+const expatNotice = 'LICENSES/expat-MIT.txt';
 
 export function diagramNativeLicense(info: DiagramNativePackage): string {
   const licenses = [info.wrapperLicense, info.nativeLicense];
-  if (info.bundled) licenses.push(info.bundled.license);
+  if (info.bundled) licenses.push(info.bundled.license, 'MIT');
   return [...new Set(licenses)].join(' AND ');
 }
 
@@ -115,6 +116,7 @@ export function diagramNativeFiles(info: DiagramNativePackage): string[] {
       ? [
           `LICENSES/${info.bundled.name}-${info.bundled.license}.txt`,
           `LICENSES/${info.bundled.name}-NOTICE.txt`,
+          expatNotice,
         ]
       : []),
   ];
@@ -131,6 +133,9 @@ ${bundled.label} ${bundled.version} is statically linked into
 libsupramark_${info.engine}_native.dylib on macOS and ships as
 libsupramark_plantuml_graphviz.so on Android. Both builds apply one local patch
 to the pinned upstream revision before linking.
+
+The Android library statically links Expat for HTML labels. See expat-MIT.txt
+for Expat's license and copyright notice.
 
 Project:   ${bundled.label} (${bundled.homepage})
 Version:   ${bundled.version}
@@ -225,6 +230,7 @@ end
     );
   }
   if (info.bundled) {
+    cpSync(path.join(repo, 'crates/graphviz-anywhere', expatNotice), path.join(stage, expatNotice));
     cpSync(
       path.join(repo, 'LICENSES', `${info.bundled.license}.txt`),
       path.join(stage, 'LICENSES', `${info.bundled.name}-${info.bundled.license}.txt`)
@@ -254,6 +260,7 @@ end
         ...(info.bundled
           ? [
               `Bundled ${info.bundled.label} library: ${info.bundled.license}. See LICENSES/${info.bundled.name}-NOTICE.txt for the pinned revision and corresponding source.`,
+              `Bundled Android Expat library: MIT. See ${expatNotice}.`,
             ]
           : []),
         'These licenses apply to separate components; no component is relicensed.',
@@ -325,6 +332,7 @@ end
         ? [
             `The ${info.bundled.label} code bundled on macOS and Android is licensed under ${info.bundled.license}.`,
             `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
+            `See ${expatNotice} for the Expat library linked into the Android Graphviz binary.`,
           ]
         : []),
       '',

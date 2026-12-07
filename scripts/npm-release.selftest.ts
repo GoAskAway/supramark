@@ -134,10 +134,15 @@ try {
         assert.equal(readFileSync(path.join(stage, 'LICENSES/MIT.txt'), 'utf8'), upstream);
       }
       if (info.engine === 'plantuml') {
-        assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0 AND EPL-2.0');
+        assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0 AND EPL-2.0 AND MIT');
         assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
         assert.match(rootLicense, /native library: Apache-2\.0/);
         assert.match(rootLicense, /Bundled Graphviz library: EPL-2\.0/);
+        assert.match(rootLicense, /Bundled Android Expat library: MIT/);
+        assert.deepEqual(
+          readFileSync(path.join(stage, 'LICENSES/expat-MIT.txt')),
+          readFileSync(path.join(repo, 'crates/graphviz-anywhere/LICENSES/expat-MIT.txt'))
+        );
         assert.equal(sourceManifest.license, 'MPL-2.0');
       }
     });

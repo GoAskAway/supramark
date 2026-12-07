@@ -50,6 +50,12 @@ public final class SupramarkPlantumlModule {
         check(svg != null, "diagram: result non-null");
         check(svg != null && svg.contains("<svg"), "diagram: output contains <svg");
 
+        // Class relationship labels use HTML tables during Graphviz layout.
+        st[0] = -1;
+        String classSvg = nativeRender("@startuml\nclass A\nclass B\nA --> B : owns\n@enduml", st);
+        check(st[0] == OK, "class diagram: status OK");
+        check(classSvg != null && classSvg.contains(">owns<"), "class diagram: relationship label");
+
         // 2. Empty source. input_len comes from GetStringUTFLength, so an
         //    empty string is a zero-length (not NULL) PlantUML source. It must
         //    not crash and must report a definite status — never silently
