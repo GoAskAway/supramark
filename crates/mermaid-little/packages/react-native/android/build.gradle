@@ -29,14 +29,17 @@ def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
-// Honor the app-level `reactNativeArchitectures` gradle property so a
-// single-ABI app build only configures the ABIs it actually wants, instead
-// of always demanding a staged .so for every listed ABI (an unstaged ABI
-// would otherwise fail at CMake configure). Falls back to the ABIs that
-// scripts/prepare-native.js stages into jniLibs/.
-def nativeArchitectures(defaults) {
+// Honor the host override. Otherwise use the ABIs available in the npm package
+// or staged by prepare-native.js for a source build.
+def nativeArchitectures() {
     def value = rootProject.findProperty("reactNativeArchitectures")
-    return value ? value.split(",").collect { it.trim() }.findAll { it } : defaults
+    if (value) {
+        return value.split(",").collect { it.trim() }.findAll { it }
+    }
+    def staged = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"].findAll { abi ->
+        file("src/main/jniLibs/${abi}/libsupramark_mermaid_native.so").isFile()
+    }
+    return staged ?: ["arm64-v8a", "x86_64"]
 }
 
 apply plugin: "com.android.library"
@@ -61,7 +64,7 @@ android {
         }
 
         ndk {
-            abiFilters.addAll(nativeArchitectures(["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]))
+            abiFilters.addAll(nativeArchitectures())
         }
     }
 
