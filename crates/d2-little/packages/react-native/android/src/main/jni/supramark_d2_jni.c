@@ -40,8 +40,8 @@ Java_com_supramark_d2native_SupramarkD2Module_nativeRender(
         return NULL;
     }
 
-    uint8_t *outBuf = NULL;
-    size_t   outLen = 0;
+    char *outBuf = NULL;
+    size_t outLen = 0;
     int status = supramark_d2_render(src, (size_t)srcLen, &outBuf, &outLen);
     (*env)->ReleaseStringUTFChars(env, jSource, src);
 

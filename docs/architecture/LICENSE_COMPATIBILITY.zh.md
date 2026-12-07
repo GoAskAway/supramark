@@ -30,7 +30,7 @@
 | `crates/supramark-markdown/packages/web` → npm `@supramark/markdown-web` | 同上（`Apache-2.0 AND MIT`） | 同上 | wasm 封装，协议随 crate 一致 |
 | `crates/plantuml-little` → crate `plantuml-little` | **`GPL-3.0-or-later OR LGPL-3.0-or-later OR Apache-2.0 OR EPL-2.0 OR MIT`** | PlantUML (GPL-3 / LGPL-3) | 上游主动选择 5-way OR 多协议；reimplementation，目标 byte-exact parity；supramark 以 Apache-2.0 分支消费 |
 | `crates/plantuml-little/packages/web` → npm `@actrium/plantuml-little-web` | 同上（5-way OR） | 同上 | npm 发布时仍保留 OR 表达式；下游可选择最宽松分支 |
-| `crates/graphviz-anywhere/graphviz/` (submodule) | **`EPL-2.0`** | Graphviz 14.1.5（revision `281ac389` 的 `LICENSE`/`COPYING` 均为 EPL-2.0） | 不单独发布；静态 link 进 PlantUML 的 macOS dylib；npm 包随附 `LICENSES/graphviz-EPL-2.0.txt` 与 `graphviz-NOTICE.txt`（pinned revision、本地 patch、对应源码获取方式） |
+| `crates/graphviz-anywhere/graphviz/` (submodule) | **`EPL-2.0`** | Graphviz 14.1.5（revision `281ac389` 的 `LICENSE`/`COPYING` 均为 EPL-2.0） | 静态链接进 PlantUML 的 macOS dylib，并作为共享库随 Android 适配器发包。npm 包随附 `LICENSES/graphviz-EPL-2.0.txt` 和 `graphviz-NOTICE.txt`（包含固定的 revision、本地 patch 和对应源码获取方式）。 |
 | `crates/graphviz-anywhere/packages/rust` (Rust wrapper) | `Apache-2.0` | 自有 | 包名 `graphviz-anywhere`，独立发 crate |
 | `crates/graphviz-anywhere/packages/rust/prebuilt/` | `EPL-1.0` | Graphviz 编译产物 | 仅在 release build 时填充；运行时 link 边界 |
 | `crates/graphviz-anywhere/packages/web` → npm `@actrium/graphviz-anywhere-web` | `Apache-2.0`（JS 源码）；wasm 产物 `EPL-1.0` 衍生 | 含 wasm 形式的 Graphviz | |
@@ -63,7 +63,7 @@
 - **wrapper 双协议**：`crates/graphviz-anywhere/core/` 的 Rust wrapper 是自有代码，声明 `Apache-2.0 OR MIT` 给生态最大灵活性。
 - 若未来 graphviz 上游升级到 EPL-2.0，整体兼容性会变好（EPL-2.0 显式 SPDX 兼容声明）。
 
-**现状**：pinned Graphviz 14.1.5（revision `281ac389`）已是 EPL-2.0，因此静态链接进 PlantUML dylib 的产物按 EPL-2.0 分发；`graphviz-anywhere` 的两个 npm 包装包仍沿用上游声明的 EPL-1.0，等上游升级后再同步。
+**现状**：PlantUML npm 包的 macOS dylib 和 Android 共享库所包含的 Graphviz 14.1.5（revision `281ac389`）代码均按 EPL-2.0 分发。`graphviz-anywhere` 的两个 npm 包装包仍沿用上游声明的 EPL-1.0，等上游升级后再同步。
 
 ### 3.5 GPL-3 / AGPL（拒绝）
 本仓**禁止**任何 transitive 引入纯 GPL（非 LGPL）或 AGPL 协议的依赖。例外仅在：

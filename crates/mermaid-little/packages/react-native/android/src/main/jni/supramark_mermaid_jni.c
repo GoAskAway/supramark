@@ -42,7 +42,7 @@ Java_com_supramark_mermaidnative_SupramarkMermaidModule_nativeRender(
 
     uint8_t *outBuf = NULL;
     size_t   outLen = 0;
-    int status = supramark_mermaid_render(src, (size_t)srcLen, &outBuf, &outLen);
+    int status = supramark_mermaid_render((const uint8_t *)src, (size_t)srcLen, &outBuf, &outLen);
     (*env)->ReleaseStringUTFChars(env, jSource, src);
 
     if (jStatusOut != NULL) {

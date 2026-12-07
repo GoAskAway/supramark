@@ -51,6 +51,8 @@ jobs:
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
 
       - uses: taiki-e/install-action@v2
         with:
@@ -66,6 +68,7 @@ jobs:
       - name: Build the npm package inputs
         run: |
           bun run native:macos:build
+          bash scripts/build-android-diagram-native.sh
           bash crates/graphviz-anywhere/scripts/build-wasm.sh
           bun run --cwd crates/graphviz-anywhere/packages/web build
           bun run build:wasm

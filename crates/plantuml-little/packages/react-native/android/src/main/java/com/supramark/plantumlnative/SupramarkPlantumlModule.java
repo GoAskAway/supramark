@@ -30,12 +30,7 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
     private static final boolean NATIVE_AVAILABLE;
     static {
         boolean ok = false;
-        // libgraphviz_api.so (linked in transitively by libsupramark_plantuml_native.so)
-        // references std::* typeinfo from libc++_shared.so but its NEEDED entry
-        // doesn't list it. Pre-load c++_shared so the symbols resolve at dlopen
-        // time when CMake's IMPORTED chain pulls plantuml in. On Android linker
-        // namespaces the pre-load alone is sometimes insufficient — guard the
-        // whole chain so a missing dep doesn't crash the host app at class init.
+        // Load the C++ runtime before the JNI library and its Graphviz dependency.
         try {
             try { System.loadLibrary("c++_shared"); } catch (UnsatisfiedLinkError ignore) {}
             System.loadLibrary("supramark_plantuml_jni");
@@ -72,7 +67,7 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
     public void render(final String source, final Promise promise) {
         if (!NATIVE_AVAILABLE) {
             promise.reject("NATIVE_UNAVAILABLE",
-                "libsupramark_plantuml_native.so (or its libgraphviz_api.so dep) " +
+                "libsupramark_plantuml_native.so or its Graphviz dependency " +
                 "failed to load; see logcat at startup for the underlying dlopen error.");
             return;
         }

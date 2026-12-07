@@ -72,8 +72,15 @@ try {
     mkdirSync(path.join(stage, 'LICENSES'), { recursive: true });
     mkdirSync(path.join(stage, 'src'));
     mkdirSync(path.join(stage, 'ios'));
-    for (const file of diagramNativeFiles(info).filter(file => file.startsWith('ios/'))) {
-      cpSync(path.join(repo, directory, file), path.join(stage, file));
+    const binary = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0x00, 0xff, 0x80, 0x01]);
+    for (const file of diagramNativeFiles(info).filter(file => /^(?:android|ios)\//.test(file))) {
+      const destination = path.join(stage, file);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      if (file.endsWith('.so')) {
+        writeFileSync(destination, binary);
+      } else {
+        cpSync(path.join(repo, directory, file), destination);
+      }
     }
     const sourceManifest = JSON.parse(
       readFileSync(path.join(repo, directory, 'package.json'), 'utf8')
@@ -88,7 +95,6 @@ try {
       license: diagramNativeLicense(info),
       files: [...sourceManifest.files, 'LICENSES'] as string[],
     };
-    const binary = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0x00, 0xff, 0x80, 0x01]);
     const dylib = `macos/Frameworks/lib/libsupramark_${info.engine}_native.dylib`;
     const header = `macos/Frameworks/include/supramark_${info.engine}.h`;
     for (const file of [dylib, header])
@@ -99,11 +105,10 @@ try {
     stageDiagramNativePackage(repo, directory, stage, manifest);
     writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
 
-    test(`${info.engine}: macOS discovery survives while unsupported platforms are excluded`, () => {
+    test(`${info.engine}: package supports Android and macOS discovery`, () => {
       verifyDiagramNativePackage(directory, stage);
-      assert.ok(
-        !manifest.files.some(entry => /^!?(?:android|windows|scripts)(?:\/|$)/.test(entry))
-      );
+      assert.ok(!manifest.files.some(entry => /^!?(?:windows|scripts)(?:\/|$)/.test(entry)));
+      assert.ok(manifest.files.includes('android'));
       assert.ok(manifest.files.includes('react-native.config.js'));
       const podspec = readFileSync(path.join(stage, `${info.module}.podspec`), 'utf8');
       assert.match(
@@ -132,7 +137,7 @@ try {
         assert.equal(manifest.license, 'MPL-2.0 AND Apache-2.0 AND EPL-2.0');
         assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
         assert.match(rootLicense, /native library: Apache-2\.0/);
-        assert.match(rootLicense, /Bundled Graphviz library linked into the dylib: EPL-2\.0/);
+        assert.match(rootLicense, /Bundled Graphviz library: EPL-2\.0/);
         assert.equal(sourceManifest.license, 'MPL-2.0');
       }
     });
@@ -156,6 +161,7 @@ try {
           graphviz.patch,
           'EPL-2.0 section 3.1',
           `libsupramark_${info.engine}_native.dylib`,
+          'libsupramark_plantuml_graphviz.so',
         ]) {
           assert.ok(notice.includes(required), `notice is missing ${required}`);
         }
@@ -187,7 +193,7 @@ try {
 
     test(`${info.engine}: README imports stay at module scope and render parses in a Metro wrapper`, () => {
       const readme = readFileSync(path.join(stage, 'README.md'), 'utf8');
-      assert.match(readme, /index\.macos\.js/);
+      assert.match(readme, /Android prebuilt libraries are included/);
       assert.match(readme, /#build-prerequisites-monorepo-dev/);
       assert.doesNotMatch(readme, /npm run prepare-native/);
       const example = readme.match(/```ts\n([\s\S]*?)\n```/)?.[1];
@@ -244,7 +250,7 @@ try {
       const files = new Set(packed.files.map(file => file.path));
       for (const file of diagramNativeFiles(info))
         assert.ok(files.has(file), `Tarball is missing ${file}`);
-      for (const file of files) assert.doesNotMatch(file, /^(?:android|windows|scripts)\//);
+      for (const file of files) assert.doesNotMatch(file, /^(?:windows|scripts)\//);
     });
   }
 } finally {

@@ -18,6 +18,7 @@
 #   BUILD_DIR        - Build directory (default: build/android)
 #   INSTALL_DIR      - Install prefix (default: output/android)
 #   ANDROID_API      - Minimum API level (default: 23)
+#   GRAPHVIZ_ANDROID_SONAME - ELF library name (default: libgraphviz_api.so)
 #
 
 set -euo pipefail
@@ -27,6 +28,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 ANDROID_API="${ANDROID_API:-23}"
+GRAPHVIZ_ANDROID_SONAME="${GRAPHVIZ_ANDROID_SONAME:-libgraphviz_api.so}"
 TARGET_ABIS=()
 
 while [[ $# -gt 0 ]]; do
@@ -142,6 +144,7 @@ build_android_abi() {
     # so link libc++_shared; at runtime those symbols are provided by the
     # libc++_shared.so that React Native already bundles into the APK.
     "${cc}" -shared "${target_flag}" \
+        "-Wl,-soname,${GRAPHVIZ_ANDROID_SONAME}" -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
         -o "${install_dir}/lib/libgraphviz_api.so" \
         "${build_dir}/graphviz_api.o" \
         -Wl,--whole-archive \

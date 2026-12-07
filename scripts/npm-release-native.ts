@@ -79,6 +79,7 @@ export const diagramNativePackages = new Map<string, DiagramNativePackage>([
 ]);
 
 type NativeManifest = { name: string; version: string; license?: string; files?: string[] };
+const androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
 
 export function diagramNativeLicense(info: DiagramNativePackage): string {
   const licenses = [info.wrapperLicense, info.nativeLicense];
@@ -87,12 +88,26 @@ export function diagramNativeLicense(info: DiagramNativePackage): string {
 }
 
 export function diagramNativeFiles(info: DiagramNativePackage): string[] {
+  const androidMain = 'android/src/main';
+  const androidJava = `${androidMain}/java/com/supramark/${info.engine}native`;
   return [
     `${info.module}.podspec`,
     `ios/${info.module.replace('Native', 'Module')}.h`,
     `ios/${info.module.replace('Native', 'Module')}.mm`,
     `macos/Frameworks/lib/libsupramark_${info.engine}_native.dylib`,
     `macos/Frameworks/include/supramark_${info.engine}.h`,
+    'android/build.gradle',
+    `${androidMain}/CMakeLists.txt`,
+    `${androidMain}/jni/include/supramark_${info.engine}.h`,
+    `${androidMain}/jni/supramark_${info.engine}_jni.c`,
+    `${androidJava}/${info.module.replace('Native', 'Module')}.java`,
+    `${androidJava}/${info.module.replace('Native', 'Package')}.java`,
+    ...androidAbis.map(
+      abi => `${androidMain}/jniLibs/${abi}/libsupramark_${info.engine}_native.so`
+    ),
+    ...(info.bundled
+      ? androidAbis.map(abi => `${androidMain}/jniLibs/${abi}/libsupramark_plantuml_graphviz.so`)
+      : []),
     'react-native.config.js',
     'LICENSE',
     `LICENSES/${info.engine}-little.txt`,
@@ -113,8 +128,9 @@ function bundledNotice(info: DiagramNativePackage): string {
 =================================================
 
 ${bundled.label} ${bundled.version} is statically linked into
-libsupramark_${info.engine}_native.dylib. The build applies one local patch to
-the pinned upstream revision before linking.
+libsupramark_${info.engine}_native.dylib on macOS and ships as
+libsupramark_plantuml_graphviz.so on Android. Both builds apply one local patch
+to the pinned upstream revision before linking.
 
 Project:   ${bundled.label} (${bundled.homepage})
 Version:   ${bundled.version}
@@ -136,9 +152,8 @@ To obtain it:
   # SRC is a clone of https://github.com/GoAskAway/supramark
   git -C graphviz apply "\${SRC}/${bundled.patch}"
 
-The Supramark source repository also carries the build recipe that produces the
-linked archive: crates/graphviz-anywhere/scripts/build-macos.sh and
-scripts/build-macos-xcframeworks.sh.
+The Supramark source repository carries both build recipes in
+scripts/build-macos-xcframeworks.sh and scripts/build-android-diagram-native.sh.
 `;
 }
 
@@ -153,9 +168,9 @@ export function stageDiagramNativePackage(
   assert.equal(manifest.license, diagramNativeLicense(info));
 
   // Keep ios/: the macOS pod compiles these shared Objective-C++ sources.
-  // Do not expose unsupported mobile/Windows native projects or monorepo scripts.
+  // Omit the unsupported Windows project and monorepo scripts.
   manifest.files = (manifest.files ?? []).filter(
-    entry => !/^!?(?:android|windows|scripts)(?:\/|$)/.test(entry)
+    entry => !/^!?(?:windows|scripts)(?:\/|$)/.test(entry)
   );
   manifest.files.push('react-native.config.js');
   writeFileSync(
@@ -165,7 +180,6 @@ export function stageDiagramNativePackage(
 module.exports = {
   dependency: {
     platforms: {
-      android: null,
       windows: null,
     },
   },
@@ -174,7 +188,7 @@ module.exports = {
   );
   writeFileSync(
     path.join(stage, `${info.module}.podspec`),
-    `# Generated for the macOS-only npm release; source builds retain their own podspec.
+    `# Generated for the macOS CocoaPods target; source builds retain their own podspec.
 require "json"
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 
@@ -239,7 +253,7 @@ end
         `Bundled ${info.engine}-little native library: ${info.nativeLicense}, selected from its upstream multi-license options.`,
         ...(info.bundled
           ? [
-              `Bundled ${info.bundled.label} library linked into the dylib: ${info.bundled.license}; see LICENSES/${info.bundled.name}-NOTICE.txt for the pinned revision and how to obtain the corresponding source.`,
+              `Bundled ${info.bundled.label} library: ${info.bundled.license}. See LICENSES/${info.bundled.name}-NOTICE.txt for the pinned revision and corresponding source.`,
             ]
           : []),
         'These licenses apply to separate components; no component is relicensed.',
@@ -262,11 +276,10 @@ end
       '## Supported platforms',
       '',
       'This release includes macOS arm64 and x86_64 native binaries, headers, and a CocoaPods podspec.',
-      'Requires React Native 0.81 or newer. Prebuilt iOS, Android, and Windows binaries are not included.',
-      'The macOS-only podspec makes CocoaPods skip iOS targets; Android/Windows autolinking is disabled.',
-      'The ios/ directory contains shared sources used by the macOS pod, not an iOS prebuilt framework.',
+      `Android prebuilt libraries are included for ${androidAbis.join(', ')}.`,
+      'Requires React Native 0.81 or newer.',
       '',
-      '## macOS usage',
+      '## Usage on macOS and Android',
       '',
       'Install the adapter alongside the matching Supramark packages (installation order does not matter):',
       '',
@@ -274,8 +287,8 @@ end
       `npm install ${manifest.name}@${manifest.version} @goaskaway/supramark-engines@${manifest.version}`,
       '```',
       '',
-      'Import it in a macOS-specific app entry point (for example, index.macos.js) before the first diagram render.',
-      'The import registers the adapter with the shared RN engine; do not import it on unsupported platforms.',
+      'Import it before the first diagram render in your macOS and Android app entry points.',
+      'The import registers the adapter with the shared React Native engine.',
       'Keep imports at module scope and asynchronous work inside a function so Metro can wrap the module:',
       '',
       '```ts',
@@ -292,11 +305,11 @@ end
       'void renderDiagram().catch(console.error);',
       '```',
       '',
-      'Run `pod install` for the macOS app and rebuild it after installing the package.',
+      'Run `pod install` on macOS. Rebuild the app after installation to link the native adapter.',
       '',
       '## Building native libraries from source',
       '',
-      'For iOS, Android, Windows, or custom native builds, use a clone of the source repository rather than this macOS-only npm package:',
+      'Build from the source checkout for iOS, Windows, or custom native builds.',
       '',
       `- [${info.label} adapter source-build prerequisites](https://github.com/GoAskAway/supramark/tree/main/${directory}#build-prerequisites-monorepo-dev)`,
       '- [Native build and staging guide](https://github.com/GoAskAway/supramark/blob/main/docs/architecture/native-ffi-blockers.zh.md)',
@@ -310,7 +323,7 @@ end
       `See LICENSE for the component-specific scope and LICENSES/${info.engine}-little.txt for the original native-library license and copyright notices.`,
       ...(info.bundled
         ? [
-            `The ${info.bundled.label} code linked into the dylib is licensed under ${info.bundled.license}.`,
+            `The ${info.bundled.label} code bundled on macOS and Android is licensed under ${info.bundled.license}.`,
             `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
           ]
         : []),
@@ -327,26 +340,17 @@ export function verifyDiagramNativePackage(directory: string, packageRoot: strin
   }
   const require = createRequire(import.meta.url);
   const config = require(path.join(packageRoot, 'react-native.config.js'));
-  for (const platform of ['android', 'windows']) {
-    assert.equal(
-      config.dependency?.platforms?.[platform],
-      null,
-      `${platform} autolinking must be disabled`
-    );
-    assert.ok(
-      !existsSync(path.join(packageRoot, platform)),
-      `Unexpected unsupported ${platform} native artifacts`
-    );
-  }
+  assert.equal(config.dependency?.platforms?.windows, null, 'Windows autolinking must be disabled');
+  assert.ok(!existsSync(path.join(packageRoot, 'windows')), 'Unexpected Windows native artifacts');
   assert.ok(
     !existsSync(path.join(packageRoot, 'ios/Frameworks')),
     'Unexpected iOS prebuilt framework'
   );
-  for (const platform of ['ios', 'macos']) {
+  for (const platform of ['android', 'ios', 'macos']) {
     assert.notEqual(
       config.dependency.platforms[platform],
       null,
-      'macOS CocoaPods discovery must remain enabled'
+      `${platform} discovery must remain enabled`
     );
   }
   const podspec = readFileSync(path.join(packageRoot, `${info.module}.podspec`), 'utf8');
