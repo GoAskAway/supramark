@@ -5,8 +5,9 @@
 # Builds a unified libgraphviz_api.so per ABI.
 #
 # Usage:
-#   ./scripts/build-android.sh [--abi arm64-v8a|armeabi-v7a|x86_64|x86]
+#   ./scripts/build-android.sh [--with-expat] [--abi arm64-v8a|armeabi-v7a|x86_64|x86]
 #
+# --with-expat enables HTML labels using a statically linked Expat library.
 # Pass --abi multiple times to build a subset, e.g.:
 #   ./scripts/build-android.sh --abi arm64-v8a --abi x86_64
 #
@@ -18,6 +19,7 @@
 #   BUILD_DIR        - Build directory (default: build/android)
 #   INSTALL_DIR      - Install prefix (default: output/android)
 #   ANDROID_API      - Minimum API level (default: 23)
+#   GRAPHVIZ_ANDROID_SONAME - ELF library name (default: libgraphviz_api.so)
 #
 
 set -euo pipefail
@@ -27,11 +29,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 ANDROID_API="${ANDROID_API:-23}"
+GRAPHVIZ_ANDROID_SONAME="${GRAPHVIZ_ANDROID_SONAME:-libgraphviz_api.so}"
+WITH_EXPAT=false
 TARGET_ABIS=()
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --abi) TARGET_ABIS+=("$2"); shift 2 ;;
+        --with-expat) WITH_EXPAT=true; shift ;;
         *) log_error "Unknown option: $1"; exit 1 ;;
     esac
 done
@@ -75,29 +80,53 @@ mkdir -p "${BUILD_DIR}"
 GV_PATCHED="${BUILD_DIR}/graphviz-src"
 prepare_graphviz_source "${GV_PATCHED}"
 
-# NOTE: expat is no longer required — GV_CMAKE_COMMON_ARGS sets
-# WITH_EXPAT=OFF for Graphviz 14.x. HTML labels are disabled on Android
-# to match the other native platforms. If re-enabled later, restore the
-# download_expat/build_expat calls and the -DEXPAT_* cmake forwards.
+if "${WITH_EXPAT}"; then
+    EXPAT_VERSION=2.11.0
+    EXPAT_SRC="${BUILD_DIR}/expat-${EXPAT_VERSION}-src"
+    download_expat "${EXPAT_SRC}"
+fi
 
 build_android_abi() {
     local abi="$1"
     local build_dir="${BUILD_DIR}/${abi}"
     local gv_install="${build_dir}/graphviz-install"
     local install_dir="${INSTALL_DIR}/${abi}"
+    local android_args=(
+        "-DCMAKE_TOOLCHAIN_FILE=${NDK_TOOLCHAIN}"
+        "-DANDROID_ABI=${abi}"
+        "-DANDROID_PLATFORM=android-${ANDROID_API}"
+        "-DANDROID_STL=c++_shared"
+    )
+    local graphviz_args=("${GV_CMAKE_COMMON_ARGS[@]}")
+    local runtime_libs=(-lm -lc++_shared)
 
     log_info "Building for Android ${abi}..."
 
+    if "${WITH_EXPAT}"; then
+        local expat_dir="${build_dir}/expat-${EXPAT_VERSION}"
+        local expat_install="${expat_dir}/install"
+        local expat_lib="${expat_install}/lib/libexpat.a"
+        build_expat "${EXPAT_SRC}" "${expat_dir}/build" "${expat_install}" "${android_args[@]}"
+        graphviz_args+=(
+            -DWITH_EXPAT=ON
+            "-DEXPAT_INCLUDE_DIR=${expat_install}/include"
+            "-DEXPAT_LIBRARY=${expat_lib}"
+        )
+        runtime_libs=(-Wl,-z,defs -Wl,--exclude-libs,libexpat.a "${expat_lib}" "${runtime_libs[@]}")
+    fi
+
     mkdir -p "${build_dir}/graphviz"
     cmake -S "${GV_PATCHED}" -B "${build_dir}/graphviz" \
-        -DCMAKE_TOOLCHAIN_FILE="${NDK_TOOLCHAIN}" \
-        -DANDROID_ABI="${abi}" \
-        -DANDROID_NATIVE_API_LEVEL="${ANDROID_API}" \
-        -DANDROID_STL=c++_shared \
-        "${GV_CMAKE_COMMON_ARGS[@]}" \
+        "${android_args[@]}" \
+        "${graphviz_args[@]}" \
         "${GV_BISON_EXTRA_ARGS[@]}" \
         "-DCMAKE_C_FLAGS=-O2 -fPIC" \
         -DCMAKE_INSTALL_PREFIX="${gv_install}"
+
+    if "${WITH_EXPAT}" && ! grep -Eq '^#define HAVE_EXPAT([[:space:]]|$)' "${build_dir}/graphviz/config.h"; then
+        log_error "Graphviz HTML labels are disabled for ${abi}"
+        return 1
+    fi
 
     # No pango on Android
     cmake --build "${build_dir}/graphviz" \
@@ -137,17 +166,17 @@ build_android_abi() {
         "${WRAPPER_SRC}/graphviz_api.c"
 
     mkdir -p "${install_dir}/lib" "${install_dir}/include"
-    # WITH_EXPAT=OFF / WITH_ZLIB=OFF → no -lexpat / -lz needed.
     # The Graphviz static libs reference C++ symbols (e.g. std::length_error),
     # so link libc++_shared; at runtime those symbols are provided by the
     # libc++_shared.so that React Native already bundles into the APK.
     "${cc}" -shared "${target_flag}" \
+        "-Wl,-soname,${GRAPHVIZ_ANDROID_SONAME}" -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
         -o "${install_dir}/lib/libgraphviz_api.so" \
         "${build_dir}/graphviz_api.o" \
         -Wl,--whole-archive \
         "${libs[@]}" \
         -Wl,--no-whole-archive \
-        -lm -lc++_shared
+        "${runtime_libs[@]}"
 
     cp "${WRAPPER_SRC}/graphviz_api.h" "${install_dir}/include/"
 

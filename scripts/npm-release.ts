@@ -164,12 +164,9 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     manifest.license = diagramNativeLicense(diagramNative);
     // This release verifies RN 0.81's platform-aware CocoaPods autolinking.
     manifest.peerDependencies = { ...manifest.peerDependencies, 'react-native': '>=0.81.0' };
-    // These tarballs only carry macOS binaries, so the registry entry must not
-    // repeat the monorepo description that promises every platform.
     manifest.description =
       `React Native native adapter that renders ${diagramNative.label} diagrams to SVG. ` +
-      'macOS arm64 and x86_64 binaries are included; iOS, Android and Windows binaries ' +
-      'must be built from source.';
+      'Includes prebuilt native libraries for macOS and Android.';
   }
   return manifest;
 }
@@ -241,7 +238,7 @@ function pack(output: string): void {
         'windows',
         'react-native.config.js',
       ]) {
-        if (diagramNative && ['android', 'windows'].includes(entry)) continue;
+        if (diagramNative && entry === 'windows') continue;
         const input = path.join(source, entry);
         if (existsSync(input)) {
           cpSync(input, path.join(stage, entry), {
@@ -360,7 +357,7 @@ function pack(output: string): void {
           if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
         }
         for (const file of files) {
-          if (/^(?:android|windows|scripts)(?:\/|$)|^ios\/Frameworks(?:\/|$)/.test(file)) {
+          if (/^(?:windows|scripts)(?:\/|$)|^ios\/Frameworks(?:\/|$)/.test(file)) {
             throw new Error(`${manifest.name}: unsupported native artifact in tarball: ${file}`);
           }
         }
@@ -475,7 +472,8 @@ const config = loadConfig({ projectRoot: __dirname });
 const names = ${JSON.stringify([...diagramNativePackages.values()].map(info => `@goaskaway/supramark-${info.engine}-native-rn`))};
 for (const name of names) {
   const platforms = config.dependencies[name].platforms;
-  assert.equal(platforms.android, null, name + ': Android autolinking must be disabled');
+  assert.equal(platforms.android?.sourceDir, path.join(__dirname, 'node_modules', name, 'android'));
+  assert.ok(platforms.android?.packageInstance, name + ': missing Android package registration');
   assert.ok(platforms.ios?.podspecPath, name + ': macOS CocoaPods must still discover the pod');
   assert.equal(path.dirname(platforms.ios.podspecPath), path.join(__dirname, 'node_modules', name));
 }
@@ -484,7 +482,7 @@ require('node:fs').writeFileSync(path.join(__dirname, 'autolinking.json'), JSON.
   project: { ios: { sourceDir: __dirname } },
   dependencies: Object.fromEntries(names.map(name => [name, config.dependencies[name]])),
 }));
-console.log('Verified installed RN autolinking configuration and macOS pod discovery');
+console.log('Verified installed Android autolinking and macOS pod discovery');
 `
     );
     execFileSync('node', ['autolinking.cjs'], { cwd: fixture, stdio: 'inherit' });
@@ -535,25 +533,23 @@ config.projectRoot = __dirname;
 config.watchFolders = [__dirname];
 config.resolver.useWatchman = false;
 config.maxWorkers = 2;
-runBuild(config, { entry: 'index.js', platform: 'ios', dev: false, minify: false, out: 'index.bundle' })
+const platform = process.argv[2];
+runBuild(config, { entry: 'index.js', platform, dev: false, minify: false, out: platform + '.bundle' })
   .catch(error => { console.error(error); process.exitCode = 1; });
 `
     );
-    execFileSync('node', ['bundle.cjs'], { cwd: fixture, stdio: 'inherit' });
-    const bundle = readFileSync(path.join(fixture, 'index.bundle.js'), 'utf8');
-    // Parse Metro's synchronous module wrappers, including the README examples.
-    // A top-level await can survive transformation but makes this bundle invalid.
-    new Function(bundle);
-    if (!bundle.includes('RN runtime requires native markdown parser adapter.')) {
-      throw new Error('The Metro smoke bundle did not select the native Markdown loader');
-    }
-    for (const nativeModule of [
-      'SupramarkD2Native',
-      'SupramarkMermaidNative',
-      'SupramarkPlantumlNative',
-    ]) {
-      if (!bundle.includes(nativeModule)) {
-        throw new Error(`The Metro smoke bundle is missing ${nativeModule}`);
+    for (const platform of ['ios', 'android']) {
+      execFileSync('node', ['bundle.cjs', platform], { cwd: fixture, stdio: 'inherit' });
+      const bundle = readFileSync(path.join(fixture, `${platform}.bundle.js`), 'utf8');
+      // Parse the synchronous Metro wrappers, including the generated README examples.
+      new Function(bundle);
+      for (const marker of [
+        'RN runtime requires native markdown parser adapter.',
+        ...[...diagramNativePackages.values()].map(info => info.module),
+      ]) {
+        if (!bundle.includes(marker)) {
+          throw new Error(`The Metro smoke bundle for ${platform} is missing ${marker}`);
+        }
       }
     }
     writeFileSync(

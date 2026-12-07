@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'npm/v*'
+  pull_request:
+    paths:
+      - '.github/workflows/npm-release.yml'
+      - 'scripts/npm-release*'
+      - 'scripts/build-android-diagram-native.sh'
+      - 'crates/*/packages/react-native/**'
+      - 'crates/graphviz-anywhere/scripts/build-android.sh'
   workflow_dispatch:
 
 permissions:
@@ -51,6 +58,8 @@ jobs:
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
 
       - uses: taiki-e/install-action@v2
         with:
@@ -66,6 +75,7 @@ jobs:
       - name: Build the npm package inputs
         run: |
           bun run native:macos:build
+          bash scripts/build-android-diagram-native.sh
           bash crates/graphviz-anywhere/scripts/build-wasm.sh
           bun run --cwd crates/graphviz-anywhere/packages/web build
           bun run build:wasm
@@ -81,10 +91,56 @@ jobs:
           path: ${{ runner.temp }}/supramark-npm
           if-no-files-found: error
 
+  android-smoke:
+    name: Smoke-test the Android npm packages
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: supramark-npm
+          path: ${{ runner.temp }}/supramark-npm
+
+      - name: Build a 32-bit Android consumer
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          node scripts/npm-release-android-smoke.mjs build "${RUNNER_TEMP}/supramark-npm" "${RUNNER_TEMP}/supramark-android-consumer"
+
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Render diagrams from the release APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: default
+          arch: x86
+          script: node scripts/npm-release-android-smoke.mjs smoke "${RUNNER_TEMP}/supramark-android-consumer"
+
   publish:
     name: Publish @goaskaway packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm/v') && github.repository == 'GoAskAway/supramark'
-    needs: pack
+    needs: android-smoke
     runs-on: ubuntu-latest
     concurrency:
       group: goaskaway-supramark-npm-publish

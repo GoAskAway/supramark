@@ -521,6 +521,8 @@ function affectsPackage(file: string, crate: Crate): boolean {
   const rel = file === crate.manifest ? 'Cargo.toml' : file.slice(crate.dir.length + 1);
   if (rel.startsWith('tests/') || rel.startsWith('benches/') || rel.startsWith('examples/')) return false;
   if (rel.startsWith('.github/') || rel.startsWith('docs/')) return false;
+  // React Native adapters have their own npm release workflow.
+  if (rel.startsWith('packages/react-native/')) return false;
   if (/\.(md|license)$/i.test(rel)) return false;
   if (rel === 'CHANGELOG.md' || rel === 'UPSTREAM.md') return false;
   return true;

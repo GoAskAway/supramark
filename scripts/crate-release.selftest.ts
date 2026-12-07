@@ -245,6 +245,48 @@ test('check reports a pin left behind by a hand-edited version', () => {
   }
 });
 
+test('check ignores React Native adapter changes and requires a bump for Rust changes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-release-'));
+  try {
+    writeFixture(root);
+    const git = (...args: string[]): void => {
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=Crate release self-test',
+          '-c',
+          'user.email=crate-release@example.com',
+          '-c',
+          'commit.gpgSign=false',
+          ...args,
+        ],
+        { cwd: root, stdio: 'pipe' }
+      );
+    };
+    git('init', '--quiet');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'Add workspace fixture');
+
+    const android = path.join(root, 'crates/leaf/packages/react-native/android');
+    fs.mkdirSync(android, { recursive: true });
+    fs.writeFileSync(path.join(android, 'build.gradle'), 'apply plugin: "com.android.library"\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'Add React Native Android build config');
+    assert.match(run(root, ['check', '--base', 'HEAD^', '--offline']), /no publishable crate/);
+
+    fs.writeFileSync(path.join(root, 'crates/leaf/src/lib.rs'), 'pub fn enabled() -> bool { true }\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'Change Rust library');
+    assert.throws(
+      () => run(root, ['check', '--base', 'HEAD~2', '--offline']),
+      /leaf ships changed files \(crates\/leaf\/src\/lib\.rs\) but its version is still 11\.14\.0-6/
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('verify-tag and tag-for name one release for the workflow', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-release-'));
   try {
