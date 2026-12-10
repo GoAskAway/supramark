@@ -45,6 +45,7 @@ for (const [directory, info] of windowsNativePackages) {
       const xml = readFileSync(path.join(stage, windows.sourceDir, project.projectFile), 'utf8');
       assert.match(xml, /<PlatformToolset[^>]*>v143<\/PlatformToolset>/);
       assert.match(xml, /<DeploymentContent>true<\/DeploymentContent>/);
+      assert.ok(xml.includes(`<TargetName>${info.module}</TargetName>`));
       assert.ok(xml.includes(info.library + '.dll'));
       assert.ok(xml.includes(info.library + '.lib'));
       assert.ok(xml.includes(info.header));

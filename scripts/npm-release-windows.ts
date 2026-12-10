@@ -152,6 +152,16 @@ export function stageWindowsNativePackage(
   for (const file of templateFiles) {
     const template = readFileSync(path.join(repo, templateDir, file), 'utf8');
     let text = instantiateTemplate(template, info);
+    if (file.endsWith('.vcxproj')) {
+      text = text
+        .replace(/<!--[\s\S]*?-->/, '<!-- RNW native module wrapping ' + info.library + '.dll. -->')
+        .replace('  <PropertyGroup Label="UserMacros" />',
+          '  <PropertyGroup Label="UserMacros" />\n' +
+          '  <PropertyGroup>\n' +
+          '    <!-- C++/WinRT finds the activation export by DLL namespace in unpackaged apps. -->\n' +
+          '    <TargetName>' + info.module + '</TargetName>\n' +
+          '  </PropertyGroup>');
+    }
     if (file.endsWith('.vcxproj') && info.moduleSource) {
       text = text.replace(
         '    <ClCompile Include="ReactPackageProvider.cpp">',

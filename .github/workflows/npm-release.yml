@@ -22,14 +22,35 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: supramark-npm-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  release-archive:
+    name: Resolve existing npm tarballs
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.archive.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve the original archive for a retry
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/npm-release-recovery.test.mjs
+          node scripts/npm-release-recovery.mjs
+
   windows-native:
     name: Build Windows x64 npm inputs
+    needs: release-archive
+    if: needs.release-archive.outputs.run_id == ''
     runs-on: windows-2022
     timeout-minutes: 50
     steps:
@@ -59,7 +80,7 @@ jobs:
 
   pack:
     name: Build and pack npm packages
-    needs: windows-native
+    needs: [release-archive, windows-native]
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -147,7 +168,10 @@ jobs:
 
   ios-smoke:
     name: Link the iOS npm packages
-    needs: pack
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -163,13 +187,18 @@ jobs:
         with:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Install tarballs and build an iOS consumer
         run: node scripts/npm-release-ios-smoke.mjs build "${RUNNER_TEMP}/supramark-npm" "${RUNNER_TEMP}/supramark-ios-consumer"
 
   android-smoke:
     name: Smoke-test the Android npm packages
-    needs: pack
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -193,6 +222,8 @@ jobs:
         with:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Build a 32-bit Android consumer
         run: |
@@ -214,8 +245,11 @@ jobs:
           script: node scripts/npm-release-android-smoke.mjs smoke "${RUNNER_TEMP}/supramark-android-consumer"
 
   windows-smoke:
-    name: Build an RNW consumer from the npm tarballs
-    needs: pack
+    name: Smoke-test an RNW consumer from the npm tarballs
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -233,22 +267,26 @@ jobs:
         with:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
-      - name: Install, autolink, and build a Windows x64 consumer
+      - name: Install, autolink, build, and run a Windows x64 consumer
         shell: pwsh
         run: |
-          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/supramark-windows-consumer"
+          # C++/WinRT projections can exceed MAX_PATH under deeply nested npm packages.
+          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/smk"
 
   publish:
     name: Publish @goaskaway packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm/v') && github.repository == 'GoAskAway/supramark'
-    needs: [ios-smoke, android-smoke, windows-smoke]
+    needs: [release-archive, ios-smoke, android-smoke, windows-smoke]
     runs-on: ubuntu-latest
     concurrency:
       group: goaskaway-supramark-npm-publish
       queue: max
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/setup-node@v4
@@ -260,6 +298,8 @@ jobs:
         with:
           name: supramark-npm
           path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Publish verified tarballs
         env:
