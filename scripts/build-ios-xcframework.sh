@@ -56,7 +56,8 @@ HAS_MACOS=0
 if [[ -f "${MACOS_LIB}" ]]; then
   # macOS RN hosts may run natively on Apple Silicon or under an Intel build,
   # so the packaged desktop slice must contain both architectures.
-  if ! lipo "${MACOS_LIB}" -verify_arch arm64 x86_64; then
+  architectures="$(lipo -archs "${MACOS_LIB}")"
+  if [[ " ${architectures} " != *" arm64 "* || " ${architectures} " != *" x86_64 "* ]]; then
     echo "macOS input is not universal (arm64 + x86_64): ${MACOS_LIB}" >&2
     exit 1
   fi
