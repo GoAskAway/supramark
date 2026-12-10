@@ -18,18 +18,21 @@ namespace GraphvizNative {
 static const char kBase64Table[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+// Graphviz layout shares mutable state across contexts and RNW instances.
+static std::mutex graphvizMutex;
+
 struct GraphvizModule::RenderState {
-    std::mutex mutex;
     gv_context_t* context = nullptr;
 
     ~RenderState() {
         if (context) {
+            std::lock_guard<std::mutex> lock(graphvizMutex);
             gv_context_free(context);
         }
     }
 
     gv_context_t* ensureContext() {
-        // Caller must hold mutex.
+        // Caller must hold graphvizMutex.
         if (!context) {
             context = gv_context_new();
         }
@@ -99,10 +102,11 @@ void GraphvizModule::renderDot(
     // The worker keeps its context alive across an RNW reload.
     std::thread([state = m_renderState, dot = std::move(dot), engine = std::move(engine),
                  format = std::move(format), promise = std::move(promise)]() mutable {
-        std::lock_guard<std::mutex> lock(state->mutex);
+        std::unique_lock<std::mutex> lock(graphvizMutex);
 
         gv_context_t* ctx = state->ensureContext();
         if (!ctx) {
+            lock.unlock();
             promise.Reject(React::ReactError{
                 "NOT_INITIALIZED",
                 "Failed to initialize Graphviz context"
@@ -121,6 +125,7 @@ void GraphvizModule::renderDot(
             &outData,
             &outLength
         );
+        lock.unlock();
 
         if (err != GV_OK) {
             std::string code = errorCodeToString(err);
