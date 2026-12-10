@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -64,6 +65,141 @@ try {
     assert.throws(
       () => new Function('const result = await engine.render({ engine: "d2", code: "a -> b" });'),
       SyntaxError
+    );
+  });
+
+  test('npm stages only iOS XCFramework slices without changing source or macOS dylibs', () => {
+    const source = path.join(fixture, 'apple-source', 'Example.xcframework');
+    const stage = path.join(fixture, 'apple-package');
+    const destination = path.join(stage, 'ios/Frameworks/Example.xcframework');
+    const dylib = path.join(stage, 'macos/Frameworks/lib/libexample.dylib');
+    const slices = [
+      {
+        LibraryIdentifier: 'ios-arm64',
+        SupportedPlatform: 'ios',
+        SupportedArchitectures: ['arm64'],
+      },
+      {
+        LibraryIdentifier: 'macos-arm64_x86_64',
+        SupportedPlatform: 'macos',
+        SupportedArchitectures: ['arm64', 'x86_64'],
+      },
+      {
+        LibraryIdentifier: 'ios-arm64_x86_64-simulator',
+        SupportedPlatform: 'ios',
+        SupportedPlatformVariant: 'simulator',
+        SupportedArchitectures: ['arm64', 'x86_64'],
+      },
+    ].map(slice => ({ ...slice, LibraryPath: 'libexample.a', HeadersPath: 'Headers' }));
+    for (const { LibraryIdentifier } of slices) {
+      const directory = path.join(source, LibraryIdentifier);
+      mkdirSync(path.join(directory, 'Headers'), { recursive: true });
+      writeFileSync(path.join(directory, 'libexample.a'), `binary for ${LibraryIdentifier}`);
+      writeFileSync(path.join(directory, 'Headers/example.h'), '// header\n');
+    }
+    const sourcePlist = path.join(source, 'Info.plist');
+    const writePlist = (filename: string, value: unknown): void => {
+      execFileSync(
+        'python3',
+        [
+          '-c',
+          'import json,plistlib,sys; plistlib.dump(json.load(sys.stdin), open(sys.argv[1], "wb"), sort_keys=False)',
+          filename,
+        ],
+        { input: JSON.stringify(value) }
+      );
+    };
+    const readPlist = (filename: string): Record<string, unknown> =>
+      JSON.parse(
+        execFileSync(
+          'python3',
+          [
+            '-c',
+            'import json,plistlib,sys; print(json.dumps(plistlib.load(open(sys.argv[1], "rb"))))',
+            filename,
+          ],
+          { encoding: 'utf8' }
+        )
+      );
+    const metadata = {
+      CFBundlePackageType: 'XFWK',
+      XCFrameworkFormatVersion: '1.0',
+      AvailableLibraries: slices,
+    };
+    writePlist(sourcePlist, metadata);
+    const originalPlist = readFileSync(sourcePlist);
+    mkdirSync(path.dirname(dylib), { recursive: true });
+    writeFileSync(dylib, 'macOS dynamic library');
+    const helper = path.join(repo, 'scripts/npm-release-ios-framework.py');
+    execFileSync('python3', [helper, source, destination]);
+
+    const staged = readPlist(path.join(destination, 'Info.plist'));
+    assert.deepEqual(staged, { ...metadata, AvailableLibraries: [slices[0], slices[2]] });
+    assert.deepEqual(
+      readdirSync(destination).sort(),
+      ['Info.plist', 'ios-arm64', 'ios-arm64_x86_64-simulator'].sort()
+    );
+    for (const { LibraryIdentifier } of [slices[0], slices[2]]) {
+      assert.deepEqual(
+        readFileSync(path.join(destination, LibraryIdentifier, 'libexample.a')),
+        readFileSync(path.join(source, LibraryIdentifier, 'libexample.a'))
+      );
+    }
+    assert.deepEqual(readFileSync(sourcePlist), originalPlist);
+    assert.ok(existsSync(path.join(source, 'macos-arm64_x86_64/libexample.a')));
+
+    writeFileSync(
+      path.join(stage, 'package.json'),
+      JSON.stringify({ name: 'ios-framework-fixture', version: '0.0.0', files: ['ios', 'macos'] })
+    );
+    const [packed] = JSON.parse(
+      execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', fixture], {
+        cwd: stage,
+        encoding: 'utf8',
+      })
+    ) as Array<{ filename: string; files: Array<{ path: string }> }>;
+    const files = new Set(packed.files.map(file => file.path));
+    assert.ok(files.has('macos/Frameworks/lib/libexample.dylib'));
+    assert.ok(files.has('ios/Frameworks/Example.xcframework/ios-arm64/libexample.a'));
+    assert.ok(
+      files.has('ios/Frameworks/Example.xcframework/ios-arm64_x86_64-simulator/libexample.a')
+    );
+    assert.ok(![...files].some(file => file.includes('Example.xcframework/macos-')));
+    const archivedPlist = execFileSync('tar', [
+      '-xOf',
+      path.join(fixture, packed.filename),
+      'package/ios/Frameworks/Example.xcframework/Info.plist',
+    ]);
+    assert.deepEqual(
+      JSON.parse(
+        execFileSync(
+          'python3',
+          [
+            '-c',
+            'import json,plistlib,sys; print(json.dumps(plistlib.loads(sys.stdin.buffer.read())))',
+          ],
+          { input: archivedPlist, encoding: 'utf8' }
+        )
+      ),
+      staged
+    );
+
+    const restaged = path.join(fixture, 'apple-restaged.xcframework');
+    execFileSync('python3', [helper, destination, restaged]);
+    assert.deepEqual(readPlist(path.join(restaged, 'Info.plist')), staged);
+
+    const invalidSource = path.join(fixture, 'apple-invalid.xcframework');
+    cpSync(source, invalidSource, { recursive: true });
+    writePlist(path.join(invalidSource, 'Info.plist'), {
+      ...metadata,
+      AvailableLibraries: [slices[0], { ...slices[2], SupportedArchitectures: ['arm64'] }],
+    });
+    assert.throws(() =>
+      execFileSync(
+        'python3',
+        [helper, invalidSource, path.join(fixture, 'invalid-output.xcframework')],
+        { stdio: 'pipe' }
+      )
     );
   });
 

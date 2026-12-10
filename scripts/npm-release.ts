@@ -261,6 +261,8 @@ function pack(output: string): void {
     for (const [index, pkg] of packages.entries()) {
       const source = path.join(repo, pkg.directory);
       const diagramNative = diagramNativePackages.get(pkg.directory);
+      const iosNative = iosNativePackages.get(pkg.directory);
+      const frameworkName = iosNative ? `${iosNative[0]}.xcframework` : null;
       const stage = path.join(staging, String(index));
       mkdirSync(stage);
       for (const entry of [
@@ -275,8 +277,19 @@ function pack(output: string): void {
         if (diagramNative && entry === 'windows') continue;
         const input = path.join(source, entry);
         if (existsSync(input)) {
-          cpSync(input, path.join(stage, entry), { recursive: true });
+          cpSync(input, path.join(stage, entry), {
+            recursive: true,
+            filter: filename =>
+              !frameworkName || filename !== path.join(source, 'ios/Frameworks', frameworkName),
+          });
         }
+      }
+      if (frameworkName) {
+        execFileSync('python3', [
+          path.join(repo, 'scripts/npm-release-ios-framework.py'),
+          path.join(source, 'ios/Frameworks', frameworkName),
+          path.join(stage, 'ios/Frameworks', frameworkName),
+        ]);
       }
       for (const entry of readdirSync(source)) {
         if (/\.podspec$|^README|^LICEN[CS]E/i.test(entry)) {
@@ -376,7 +389,6 @@ function pack(output: string): void {
           throw new Error(`${manifest.name}: missing macOS header in tarball`);
         }
       }
-      const iosNative = iosNativePackages.get(pkg.directory);
       if (iosNative) {
         for (const file of iosFrameworkFiles(iosNative)) {
           if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);

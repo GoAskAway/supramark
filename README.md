@@ -128,8 +128,9 @@ Long term:
 
 The **Supramark npm Release** workflow packages the React Native renderer,
 Markdown parser, native diagram adapters and their dependencies for the
-`@goaskaway` organization. The native packages ship arm64 and x86_64 macOS
-dylibs. The diagram adapters also ship Android libraries for `arm64-v8a`,
+`@goaskaway` organization. The native packages ship iOS XCFrameworks for arm64
+devices and arm64 / x86_64 simulators, plus arm64 and x86_64 macOS dylibs.
+The diagram adapters also ship Android libraries for `arm64-v8a`,
 `armeabi-v7a`, `x86_64`, and `x86`. Consumers use `@goaskaway/supramark-rn`, `@goaskaway/supramark-core/rn`
 and `@goaskaway/supramark-markdown-native-rn`; importing
 `@goaskaway/supramark-d2-native-rn`, `@goaskaway/supramark-mermaid-native-rn`
@@ -142,14 +143,15 @@ Install the adapter and matching engine package together, for example:
 npm install @goaskaway/supramark-d2-native-rn @goaskaway/supramark-engines
 ```
 
-Import the adapter in your macOS and Android app entry points,
+Import the adapter in your iOS, macOS and Android app entry points,
 then render with `createReactNativeDiagramEngine().render({ engine: 'd2', code: 'a -> b' })`
 inside an async function. Import the adapter before rendering. The npm diagram
-adapters require React Native 0.81+. Run `pod install` on macOS and rebuild
-the app after installation. For iOS and Windows, follow the adapter package's
+adapters require React Native 0.81+. Run `pod install` for iOS or macOS and
+rebuild the app after installation. For Windows, follow the adapter package's
 source-build guide.
 
 - Run `bun scripts/npm-release.ts plan` to list the package names and versions.
+- Local `pack` requires Python 3 to stage the iOS XCFramework metadata.
 - Run the workflow manually to build and test the tarballs without publishing.
 - To publish a release candidate, tag the same upstream commit as
   `npm/v<root-version>-rc.<number>`. The workflow assigns candidate versions

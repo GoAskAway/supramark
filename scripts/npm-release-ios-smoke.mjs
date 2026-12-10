@@ -30,6 +30,20 @@ function verifyFrameworks(fixture) {
         encoding: 'utf8',
       })
     );
+    assert.equal(plist.AvailableLibraries.length, 2, `${name}: unexpected XCFramework slices`);
+    assert.ok(
+      plist.AvailableLibraries.every(item => item.SupportedPlatform === 'ios'),
+      `${name}: XCFramework contains a non-iOS slice`
+    );
+    const sliceDirectories = readdirSync(root, { withFileTypes: true })
+      .filter(item => item.isDirectory())
+      .map(item => item.name)
+      .sort();
+    assert.deepEqual(
+      sliceDirectories,
+      plist.AvailableLibraries.map(item => item.LibraryIdentifier).sort(),
+      `${name}: XCFramework directories disagree with Info.plist`
+    );
     for (const [variant, required] of [
       ['device', ['arm64']],
       ['simulator', ['arm64', 'x86_64']],
