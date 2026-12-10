@@ -129,8 +129,10 @@ if "$WITH_EXPAT"; then
     expat_lib="${expat_install}/lib/libexpatMD.lib"
     if [ ! -f "${expat_lib}" ]; then
         download_expat "${expat_src}"
+        MSYS2_ARG_CONV_EXCL='-DCMAKE_C_FLAGS' \
         build_expat "${expat_src}" "${expat_build}" "${expat_install}" \
-            -G "${VS_GENERATOR}" -A "${CMAKE_PLATFORM}" -DEXPAT_SHARED_LIBS=OFF
+            -G "${VS_GENERATOR}" -A "${CMAKE_PLATFORM}" -DEXPAT_SHARED_LIBS=OFF \
+            "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS:-} /utf-8"
     fi
     verify_output "${expat_lib}" "Static Expat library"
     WINDOWS_ARCH_CMAKE_ARGS+=(
