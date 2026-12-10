@@ -91,10 +91,16 @@ export function diagramNativeLicense(info: DiagramNativePackage): string {
 export function diagramNativeFiles(info: DiagramNativePackage): string[] {
   const androidMain = 'android/src/main';
   const androidJava = `${androidMain}/java/com/supramark/${info.engine}native`;
+  const framework = `ios/Frameworks/${info.module.replace('Native', '')}.xcframework`;
   return [
     `${info.module}.podspec`,
     `ios/${info.module.replace('Native', 'Module')}.h`,
     `ios/${info.module.replace('Native', 'Module')}.mm`,
+    `${framework}/Info.plist`,
+    ...['ios-arm64', 'ios-arm64_x86_64-simulator'].flatMap(slice => [
+      `${framework}/${slice}/libsupramark_${info.engine}_native.a`,
+      `${framework}/${slice}/Headers/supramark_${info.engine}.h`,
+    ]),
     `macos/Frameworks/lib/libsupramark_${info.engine}_native.dylib`,
     `macos/Frameworks/include/supramark_${info.engine}.h`,
     'android/build.gradle',
@@ -130,9 +136,9 @@ function bundledNotice(info: DiagramNativePackage): string {
 =================================================
 
 ${bundled.label} ${bundled.version} is statically linked into
-libsupramark_${info.engine}_native.dylib on macOS and ships as
-libsupramark_plantuml_graphviz.so on Android. Both builds apply one local patch
-to the pinned upstream revision before linking.
+libsupramark_${info.engine}_native.dylib on macOS and the PlantUML archive on
+iOS, and ships as libsupramark_plantuml_graphviz.so on Android. All builds apply
+one local patch to the pinned upstream revision before linking.
 
 The Android library statically links Expat for HTML labels. See expat-MIT.txt
 for Expat's license and copyright notice.
@@ -157,8 +163,9 @@ To obtain it:
   # SRC is a clone of https://github.com/GoAskAway/supramark
   git -C graphviz apply "\${SRC}/${bundled.patch}"
 
-The Supramark source repository carries both build recipes in
-scripts/build-macos-xcframeworks.sh and scripts/build-android-diagram-native.sh.
+The Supramark source repository carries the build recipes in
+scripts/build-ios-npm-native.sh, scripts/build-macos-xcframeworks.sh, and
+scripts/build-android-diagram-native.sh.
 `;
 }
 
@@ -172,7 +179,6 @@ export function stageDiagramNativePackage(
   if (!info) throw new Error(`Unknown diagram native package: ${directory}`);
   assert.equal(manifest.license, diagramNativeLicense(info));
 
-  // Keep ios/: the macOS pod compiles these shared Objective-C++ sources.
   // Omit the unsupported Windows project and monorepo scripts.
   manifest.files = (manifest.files ?? []).filter(
     entry => !/^!?(?:windows|scripts)(?:\/|$)/.test(entry)
@@ -180,9 +186,7 @@ export function stageDiagramNativePackage(
   manifest.files.push('react-native.config.js');
   writeFileSync(
     path.join(stage, 'react-native.config.js'),
-    `// macOS CocoaPods also uses platforms.ios for discovery: do not set ios to null.
-// The osx-only podspec excludes iOS targets without hiding the pod from macOS.
-module.exports = {
+    `module.exports = {
   dependency: {
     platforms: {
       windows: null,
@@ -191,38 +195,6 @@ module.exports = {
 };
 `
   );
-  writeFileSync(
-    path.join(stage, `${info.module}.podspec`),
-    `# Generated for the macOS CocoaPods target; source builds retain their own podspec.
-require "json"
-package = JSON.parse(File.read(File.join(__dir__, "package.json")))
-
-Pod::Spec.new do |s|
-  s.name = "${info.module}"
-  s.version = package["version"]
-  s.summary = package["description"]
-  s.homepage = package["repository"]["url"]
-  s.license = package["license"]
-  s.authors = package["author"]
-  s.source = { :git => package["repository"]["url"], :tag => "v#{s.version}" }
-  s.platform = :osx, "11.0"
-  s.source_files = "ios/*.{h,m,mm}"
-  s.public_header_files = "ios/${info.module.replace('Native', 'Module')}.h"
-  s.preserve_paths = "macos/Frameworks/**"
-  s.osx.vendored_libraries = "macos/Frameworks/lib/libsupramark_${info.engine}_native.dylib"
-${info.engine === 'plantuml' ? '  s.libraries = "c++", "expat", "z"\n' : ''}  s.osx.xcconfig = {
-    "HEADER_SEARCH_PATHS" => '"$(PODS_TARGET_SRCROOT)/macos/Frameworks/include"',
-    "OTHER_LDFLAGS" => "$(inherited)",
-  }
-  if respond_to?(:install_modules_dependencies, true)
-    install_modules_dependencies(s)
-  else
-    s.dependency "React-Core"
-  end
-end
-`
-  );
-
   for (const license of new Set([info.wrapperLicense, info.nativeLicense])) {
     cpSync(
       path.join(repo, 'LICENSES', `${license}.txt`),
@@ -283,10 +255,11 @@ end
       '## Supported platforms',
       '',
       'This release includes macOS arm64 and x86_64 native binaries, headers, and a CocoaPods podspec.',
+      'iOS XCFrameworks include arm64 devices and arm64 / x86_64 simulators.',
       `Android prebuilt libraries are included for ${androidAbis.join(', ')}.`,
       'Requires React Native 0.81 or newer.',
       '',
-      '## Usage on macOS and Android',
+      '## Usage on iOS, macOS and Android',
       '',
       'Install the adapter alongside the matching Supramark packages (installation order does not matter):',
       '',
@@ -294,7 +267,7 @@ end
       `npm install ${manifest.name}@${manifest.version} @goaskaway/supramark-engines@${manifest.version}`,
       '```',
       '',
-      'Import it before the first diagram render in your macOS and Android app entry points.',
+      'Import it before the first diagram render in your iOS, macOS and Android app entry points.',
       'The import registers the adapter with the shared React Native engine.',
       'Keep imports at module scope and asynchronous work inside a function so Metro can wrap the module:',
       '',
@@ -312,11 +285,11 @@ end
       'void renderDiagram().catch(console.error);',
       '```',
       '',
-      'Run `pod install` on macOS. Rebuild the app after installation to link the native adapter.',
+      'Run `pod install` for iOS and macOS. Rebuild the app after installation to link the native adapter.',
       '',
       '## Building native libraries from source',
       '',
-      'Build from the source checkout for iOS, Windows, or custom native builds.',
+      'Build from the source checkout for Windows or custom native builds.',
       '',
       `- [${info.label} adapter source-build prerequisites](https://github.com/GoAskAway/supramark/tree/main/${directory}#build-prerequisites-monorepo-dev)`,
       '- [Native build and staging guide](https://github.com/GoAskAway/supramark/blob/main/docs/architecture/native-ffi-blockers.zh.md)',
@@ -330,7 +303,7 @@ end
       `See LICENSE for the component-specific scope and LICENSES/${info.engine}-little.txt for the original native-library license and copyright notices.`,
       ...(info.bundled
         ? [
-            `The ${info.bundled.label} code bundled on macOS and Android is licensed under ${info.bundled.license}.`,
+            `The ${info.bundled.label} code bundled on iOS, macOS and Android is licensed under ${info.bundled.license}.`,
             `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
             `See ${expatNotice} for the Expat library linked into the Android Graphviz binary.`,
           ]
@@ -350,10 +323,6 @@ export function verifyDiagramNativePackage(directory: string, packageRoot: strin
   const config = require(path.join(packageRoot, 'react-native.config.js'));
   assert.equal(config.dependency?.platforms?.windows, null, 'Windows autolinking must be disabled');
   assert.ok(!existsSync(path.join(packageRoot, 'windows')), 'Unexpected Windows native artifacts');
-  assert.ok(
-    !existsSync(path.join(packageRoot, 'ios/Frameworks')),
-    'Unexpected iOS prebuilt framework'
-  );
   for (const platform of ['android', 'ios', 'macos']) {
     assert.notEqual(
       config.dependency.platforms[platform],
@@ -362,8 +331,9 @@ export function verifyDiagramNativePackage(directory: string, packageRoot: strin
     );
   }
   const podspec = readFileSync(path.join(packageRoot, `${info.module}.podspec`), 'utf8');
-  assert.match(podspec, /s\.platform = :osx, "11\.0"/);
-  assert.doesNotMatch(podspec, /s\.ios\.|xcframework/);
+  assert.match(podspec, /s\.ios\.deployment_target\s*=\s*"15\.1"/);
+  assert.match(podspec, /s\.osx\.deployment_target\s*=\s*"11\.0"/);
+  assert.ok(podspec.includes(`${info.module.replace('Native', '')}.xcframework`));
   const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   assert.equal(manifest.license, diagramNativeLicense(info));
   if (info.bundled) {

@@ -73,11 +73,17 @@ try {
     mkdirSync(path.join(stage, 'src'));
     mkdirSync(path.join(stage, 'ios'));
     const binary = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0x00, 0xff, 0x80, 0x01]);
+    cpSync(
+      path.join(repo, directory, `${info.module}.podspec`),
+      path.join(stage, `${info.module}.podspec`)
+    );
     for (const file of diagramNativeFiles(info).filter(file => /^(?:android|ios)\//.test(file))) {
       const destination = path.join(stage, file);
       mkdirSync(path.dirname(destination), { recursive: true });
-      if (file.endsWith('.so')) {
+      if (file.endsWith('.so') || file.endsWith('.a') || file.endsWith('Info.plist')) {
         writeFileSync(destination, binary);
+      } else if (file.includes('/Frameworks/')) {
+        writeFileSync(destination, '// native FFI header fixture\n');
       } else {
         cpSync(path.join(repo, directory, file), destination);
       }
@@ -105,7 +111,7 @@ try {
     stageDiagramNativePackage(repo, directory, stage, manifest);
     writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
 
-    test(`${info.engine}: package supports Android and macOS discovery`, () => {
+    test(`${info.engine}: package supports iOS, Android and macOS discovery`, () => {
       verifyDiagramNativePackage(directory, stage);
       assert.ok(!manifest.files.some(entry => /^!?(?:windows|scripts)(?:\/|$)/.test(entry)));
       assert.ok(manifest.files.includes('android'));

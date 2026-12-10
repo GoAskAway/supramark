@@ -9,8 +9,13 @@ on:
       - '.github/workflows/npm-release.yml'
       - 'scripts/npm-release*'
       - 'scripts/build-android-diagram-native.sh'
+      - 'scripts/build-ios-npm-native.sh'
+      - 'scripts/ios-native-link-smoke.c'
+      - 'scripts/build-ios-xcframework.sh'
+      - 'scripts/build-macos-xcframeworks.sh'
       - 'crates/*/packages/react-native/**'
       - 'crates/graphviz-anywhere/scripts/build-android.sh'
+      - 'crates/graphviz-anywhere/scripts/build-ios.sh'
   workflow_dispatch:
 
 permissions:
@@ -24,7 +29,7 @@ jobs:
   pack:
     name: Build and pack npm packages
     runs-on: macos-15
-    timeout-minutes: 65
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,6 +63,7 @@ jobs:
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
           cargo install cargo-ndk --version 4.1.2 --locked
 
@@ -74,6 +80,7 @@ jobs:
 
       - name: Build the npm package inputs
         run: |
+          bash scripts/build-ios-npm-native.sh
           bun run native:macos:build
           bash scripts/build-android-diagram-native.sh
           bash crates/graphviz-anywhere/scripts/build-wasm.sh
@@ -90,6 +97,28 @@ jobs:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
           if-no-files-found: error
+
+  ios-smoke:
+    name: Link the iOS npm packages
+    needs: pack
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: supramark-npm
+          path: ${{ runner.temp }}/supramark-npm
+
+      - name: Install tarballs and build an iOS consumer
+        run: node scripts/npm-release-ios-smoke.mjs build "${RUNNER_TEMP}/supramark-npm" "${RUNNER_TEMP}/supramark-ios-consumer"
 
   android-smoke:
     name: Smoke-test the Android npm packages
@@ -140,7 +169,7 @@ jobs:
   publish:
     name: Publish @goaskaway packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm/v') && github.repository == 'GoAskAway/supramark'
-    needs: android-smoke
+    needs: [ios-smoke, android-smoke]
     runs-on: ubuntu-latest
     concurrency:
       group: goaskaway-supramark-npm-publish

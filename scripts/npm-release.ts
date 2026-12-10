@@ -29,6 +29,40 @@ if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
 
 const selectionPackage = 'packages/renderers/rn-selection';
 const selectionMacOSDirectory = 'native/macos';
+const iosNativePackages = new Map<string, readonly [string, string, string]>([
+  [
+    'crates/supramark-markdown/packages/react-native',
+    ['SupramarkMarkdown', 'libsupramark_markdown_native.a', 'supramark_markdown.h'],
+  ],
+  [
+    'crates/d2-little/packages/react-native',
+    ['SupramarkD2', 'libsupramark_d2_native.a', 'supramark_d2.h'],
+  ],
+  [
+    'crates/mermaid-little/packages/react-native',
+    ['SupramarkMermaid', 'libsupramark_mermaid_native.a', 'supramark_mermaid.h'],
+  ],
+  [
+    'crates/plantuml-little/packages/react-native',
+    ['SupramarkPlantuml', 'libsupramark_plantuml_native.a', 'supramark_plantuml.h'],
+  ],
+  [
+    'crates/graphviz-anywhere/packages/react-native',
+    ['Graphviz', 'libgraphviz_api.a', 'graphviz_api.h'],
+  ],
+]);
+
+function iosFrameworkFiles(info: readonly string[]): string[] {
+  const [framework, library, header] = info;
+  const root = `ios/Frameworks/${framework}.xcframework`;
+  return [
+    `${root}/Info.plist`,
+    ...['ios-arm64', 'ios-arm64_x86_64-simulator'].flatMap(slice => [
+      `${root}/${slice}/${library}`,
+      `${root}/${slice}/Headers/${header}`,
+    ]),
+  ];
+}
 const packagePaths = [
   'crates/supramark-markdown/packages/web',
   'crates/graphviz-anywhere/packages/web',
@@ -166,7 +200,7 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     manifest.peerDependencies = { ...manifest.peerDependencies, 'react-native': '>=0.81.0' };
     manifest.description =
       `React Native native adapter that renders ${diagramNative.label} diagrams to SVG. ` +
-      'Includes prebuilt native libraries for macOS and Android.';
+      'Includes prebuilt native libraries for iOS, macOS and Android.';
   }
   return manifest;
 }
@@ -241,11 +275,7 @@ function pack(output: string): void {
         if (diagramNative && entry === 'windows') continue;
         const input = path.join(source, entry);
         if (existsSync(input)) {
-          cpSync(input, path.join(stage, entry), {
-            recursive: true,
-            filter: filename =>
-              !diagramNative || !/^ios\/Frameworks(?:\/|$)/.test(path.relative(source, filename)),
-          });
+          cpSync(input, path.join(stage, entry), { recursive: true });
         }
       }
       for (const entry of readdirSync(source)) {
@@ -346,6 +376,12 @@ function pack(output: string): void {
           throw new Error(`${manifest.name}: missing macOS header in tarball`);
         }
       }
+      const iosNative = iosNativePackages.get(pkg.directory);
+      if (iosNative) {
+        for (const file of iosFrameworkFiles(iosNative)) {
+          if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
+        }
+      }
       if (
         pkg.directory.endsWith('/packages/web') &&
         ![...files].some(file => file.endsWith('.wasm'))
@@ -357,7 +393,7 @@ function pack(output: string): void {
           if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
         }
         for (const file of files) {
-          if (/^(?:windows|scripts)(?:\/|$)|^ios\/Frameworks(?:\/|$)/.test(file)) {
+          if (/^(?:windows|scripts)(?:\/|$)/.test(file)) {
             throw new Error(`${manifest.name}: unsupported native artifact in tarball: ${file}`);
           }
         }
@@ -436,6 +472,29 @@ function verify(output: string): void {
         ],
         { stdio: 'inherit' }
       );
+      const iosNative = iosNativePackages.get(pkg.directory);
+      if (iosNative) {
+        const installed = path.join(fixture, 'node_modules', pkg.name);
+        for (const file of iosFrameworkFiles(iosNative)) {
+          if (!existsSync(path.join(installed, file))) {
+            throw new Error(`${pkg.name}: missing installed iOS asset ${file}`);
+          }
+        }
+        const root = path.join(installed, 'ios/Frameworks', `${iosNative[0]}.xcframework`);
+        for (const [slice, required] of [
+          ['ios-arm64', ['arm64']],
+          ['ios-arm64_x86_64-simulator', ['arm64', 'x86_64']],
+        ] as const) {
+          const binary = path.join(root, slice, iosNative[1]);
+          const arches = execFileSync('lipo', ['-archs', binary], { encoding: 'utf8' })
+            .trim()
+            .split(/\s+/);
+          for (const arch of required) {
+            if (!arches.includes(arch))
+              throw new Error(`${pkg.name}: ${binary} is missing ${arch}`);
+          }
+        }
+      }
     }
     for (const [directory, info] of diagramNativePackages) {
       const pkg = packages.find(pkg => pkg.directory === directory)!;
@@ -450,8 +509,8 @@ function verify(output: string): void {
       // RN macOS CocoaPods uses platforms.ios to find pods, then checks the
       // podspec's supported platforms. Disabling ios discovery would break macOS.
       const spec = JSON.parse(execFileSync('pod', ['ipc', 'spec', podspec], { encoding: 'utf8' }));
-      if (JSON.stringify(spec.platforms) !== JSON.stringify({ osx: '11.0' })) {
-        throw new Error(`${pkg.name}: the published pod must support macOS and exclude iOS`);
+      if (spec.platforms?.ios !== '15.1' || spec.platforms?.osx !== '11.0') {
+        throw new Error(`${pkg.name}: the published pod must support iOS and macOS`);
       }
       const readme = readFileSync(path.join(installed, 'README.md'), 'utf8');
       const example = readme.match(/```ts\n([\s\S]*?)\n```/)?.[1];
@@ -494,10 +553,10 @@ console.log('Verified installed Android autolinking and macOS pod discovery');
 config_command = ['node', '-e', 'process.stdout.write(require("node:fs").readFileSync(process.argv[1], "utf8"))', File.join(__dir__, 'autolinking.json')]
 expected = JSON.parse(File.read(File.join(__dir__, 'autolinking.json')))['dependencies'].keys.sort
 
-target 'UnsupportedIOS' do
+target 'SupportedIOS' do
   platform :ios, '15.1'
-  found = list_native_modules!(config_command)[:ios_packages]
-  raise 'macOS-only diagram pods must be skipped on iOS' unless found.empty?
+  found = list_native_modules!(config_command)[:ios_packages].map { |package| package[:name] }.sort
+  raise 'iOS must discover all three installed diagram pods' unless found == expected
 end
 
 target 'SupportedMacOS' do
@@ -511,7 +570,7 @@ end
       cwd: fixture,
       encoding: 'utf8',
     });
-    console.log('Verified CocoaPods skips diagram pods on iOS and discovers all three on macOS');
+    console.log('Verified CocoaPods discovers all three diagram pods on iOS and macOS');
     execFileSync(
       'node',
       [
