@@ -76,11 +76,16 @@ const projectFile = (info: WindowsNativePackage) => projectName(info) + '/' + pr
 const moduleFiles = (info: WindowsNativePackage) =>
   info.moduleSource ? [info.moduleHeader, info.moduleSource] : [info.moduleHeader];
 
-function nativeArtifacts(info: WindowsNativePackage): Array<[string, string]> {
+function nativeArtifacts(info: WindowsNativePackage): Array<[string, string, string]> {
+  const dll = 'bin/' + info.library + '.dll';
+  const lib = 'lib/' + info.library + '.lib';
+  const header = 'include/' + info.header;
   return [
-    ['bin/' + info.library + '.dll', 'x64/bin/' + info.library + '.dll'],
-    ['lib/' + info.library + '.lib', 'x64/lib/' + info.library + '.lib'],
-    ['include/' + info.header, 'include/' + info.header],
+    ['x64', header, header],
+    ['x64', dll, 'x64/' + dll],
+    ['x64', lib, 'x64/' + lib],
+    ['arm64', dll, 'arm64/' + dll],
+    ['arm64', lib, 'arm64/' + lib],
   ];
 }
 
@@ -118,7 +123,7 @@ export function windowsNativeFiles(info: WindowsNativePackage): string[] {
     'react-native.config.js',
     ...templateFiles.map(file => project + file.replace(templateProject, projectName(info))),
     ...moduleFiles(info).map(file => project + file),
-    ...nativeArtifacts(info).map(([, file]) => 'windows/Frameworks/' + file),
+    ...nativeArtifacts(info).map(([, , file]) => 'windows/Frameworks/' + file),
   ];
 }
 
@@ -132,16 +137,19 @@ export function stageWindowsNativePackage(
   const info = windowsNativePackages.get(directory);
   if (!info) throw new Error('Unknown Windows native package: ' + directory);
 
-  const artifacts = path.join(artifactRoot, directory.split('/')[1]);
-  for (const [file] of nativeArtifacts(info)) {
-    assert.ok(existsSync(path.join(artifacts, file)), 'Missing Windows build artifact: ' + path.join(artifacts, file));
+  const crate = directory.split('/')[1];
+  const artifacts = nativeArtifacts(info).map(([arch, file, relative]) => ({
+    source: path.join(artifactRoot, arch, crate, file),
+    dest: path.join(stage, 'windows/Frameworks', relative),
+  }));
+  for (const { source } of artifacts) {
+    assert.ok(existsSync(source), 'Missing Windows build artifact: ' + source);
   }
   const project = path.join(stage, 'windows', projectName(info));
   mkdirSync(project, { recursive: true });
-  for (const [file, relative] of nativeArtifacts(info)) {
-    const dest = path.join(stage, 'windows/Frameworks', relative);
+  for (const { source, dest } of artifacts) {
     mkdirSync(path.dirname(dest), { recursive: true });
-    copyFileSync(path.join(artifacts, file), dest);
+    copyFileSync(source, dest);
   }
   const sourceProject = path.join(repo, directory, 'windows', info.sourceProject);
   for (const file of moduleFiles(info)) {

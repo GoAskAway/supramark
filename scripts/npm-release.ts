@@ -207,7 +207,7 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     manifest.peerDependencies = { ...manifest.peerDependencies, 'react-native': '>=0.81.0' };
     manifest.description =
       `React Native native adapter that renders ${diagramNative.label} diagrams to SVG. ` +
-      'Includes prebuilt native libraries for iOS, macOS, Android, and Windows x64.';
+      'Includes prebuilt native libraries for iOS, macOS, Android, and Windows (x64 and ARM64).';
   }
   return manifest;
 }

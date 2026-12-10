@@ -48,8 +48,12 @@ jobs:
           node scripts/npm-release-recovery.mjs
 
   windows-native:
-    name: Build Windows x64 npm inputs
+    name: Build Windows npm inputs (${{ matrix.arch }})
     needs: release-archive
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
     if: needs.release-archive.outputs.run_id == ''
     runs-on: windows-2022
     timeout-minutes: 50
@@ -69,12 +73,12 @@ jobs:
         shell: bash
         run: |
           native_dir="$(cygpath -u "$RUNNER_TEMP")/supramark-windows-native"
-          bash scripts/build-windows-npm-native.sh "$native_dir"
+          bash scripts/build-windows-npm-native.sh "$native_dir" "${{ matrix.arch }}"
           tar -czf "$native_dir.tar.gz" -C "$native_dir" .
 
       - uses: actions/upload-artifact@v4
         with:
-          name: supramark-windows-native
+          name: supramark-windows-native-${{ matrix.arch }}
           path: ${{ runner.temp }}/supramark-windows-native.tar.gz
           if-no-files-found: error
 
@@ -145,13 +149,16 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: supramark-windows-native
+          pattern: supramark-windows-native-*
           path: ${{ runner.temp }}
 
       - name: Extract the Windows build artifacts
         run: |
-          mkdir -p "$RUNNER_TEMP/supramark-windows-native"
-          tar -xzf "$RUNNER_TEMP/supramark-windows-native.tar.gz" -C "$RUNNER_TEMP/supramark-windows-native"
+          for arch in x64 arm64; do
+            destination="$RUNNER_TEMP/supramark-windows-native/$arch"
+            mkdir -p "$destination"
+            tar -xzf "$RUNNER_TEMP/supramark-windows-native-$arch/supramark-windows-native.tar.gz" -C "$destination"
+          done
 
       - name: Pack and verify the release
         env:
@@ -245,7 +252,11 @@ jobs:
           script: node scripts/npm-release-android-smoke.mjs smoke "${RUNNER_TEMP}/supramark-android-consumer"
 
   windows-smoke:
-    name: Smoke-test an RNW consumer from the npm tarballs
+    name: Smoke-test an RNW consumer (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
     needs: [release-archive, pack]
     if: >-
       ${{ !cancelled() && needs.release-archive.result == 'success' &&
@@ -270,11 +281,11 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
-      - name: Install, autolink, build, and run a Windows x64 consumer
+      - name: Install, autolink, and test a Windows consumer
         shell: pwsh
         run: |
           # C++/WinRT projections can exceed MAX_PATH under deeply nested npm packages.
-          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/smk"
+          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/smk" -Architecture ${{ matrix.arch }}
 
   publish:
     name: Publish @goaskaway packages

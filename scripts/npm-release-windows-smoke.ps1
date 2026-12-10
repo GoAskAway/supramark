@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string] $Tarballs,
-    [Parameter(Mandatory)] [string] $Consumer
+    [Parameter(Mandatory)] [string] $Consumer,
+    [ValidateSet('x64', 'arm64')] [string] $Architecture = 'x64'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,10 +9,26 @@ $Tarballs = (Resolve-Path -LiteralPath $Tarballs).Path
 $null = New-Item -Path $Consumer -ItemType Directory
 $Consumer = (Resolve-Path -LiteralPath $Consumer).Path
 $project = 'SupramarkNpmSmoke'
+$platform = if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x64' }
+$expectedMachine = if ($Architecture -eq 'arm64') { 0xAA64 } else { 0x8664 }
 
 function Invoke-Checked([string] $Command, [string[]] $Arguments) {
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
+}
+
+function Assert-PeMachine([string] $Path, [int] $ExpectedMachine) {
+    $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($Path))
+    try {
+        $reader.BaseStream.Position = 0x3C
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "$Path is missing its PE header." }
+        $machine = $reader.ReadUInt16()
+        if ($machine -ne $ExpectedMachine) {
+            throw ("{0} has PE machine 0x{1:X4}, expected 0x{2:X4}." -f $Path, $machine, $ExpectedMachine)
+        }
+    }
+    finally { $reader.Dispose() }
 }
 
 function Test-Consumer([string] $Executable, [string] $ResultFile) {
@@ -95,18 +112,26 @@ module.exports = mergeConfig(module.exports, {
 
     Invoke-Checked msbuild @("windows/$project.sln", '-restore', "-t:$project",
         '-p:RestorePackagesConfig=true',
-        '-p:Configuration=Release', '-p:Platform=x64', '-p:PlatformToolset=v143',
+        '-p:Configuration=Release', "-p:Platform=$platform", '-p:PlatformToolset=v143',
         '-p:WindowsTargetPlatformVersion=10.0.26100.0', '-p:TargetPlatformVersion=10.0.26100.0',
         '-p:WindowsAppSDKSelfContained=true', '-m:3', '-nologo', '-verbosity:minimal')
 
+    $output = "windows/$platform/Release"
     foreach ($library in 'supramark_markdown_native.dll', 'graphviz_api.dll', 'supramark_d2_native.dll',
         'supramark_mermaid_native.dll', 'supramark_plantuml_native.dll') {
-        if (-not (Test-Path -LiteralPath "windows/x64/Release/$library" -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath "$output/$library" -PathType Leaf)) {
             throw "The installed Windows consumer did not deploy $library."
         }
+        Assert-PeMachine (Join-Path $Consumer "$output/$library") $expectedMachine
     }
-    $exe = (Resolve-Path -LiteralPath "windows/x64/Release/$project.exe").Path
-    Test-Consumer $exe (Join-Path $Consumer 'smoke-result.txt')
+    $exe = (Resolve-Path -LiteralPath "$output/$project.exe").Path
+    Assert-PeMachine $exe $expectedMachine
+    if ($Architecture -eq 'x64') {
+        Test-Consumer $exe (Join-Path $Consumer 'smoke-result.txt')
+    }
+    else {
+        Write-Output 'ARM64 RNW consumer built with the packaged native modules.'
+    }
 }
 finally {
     Pop-Location

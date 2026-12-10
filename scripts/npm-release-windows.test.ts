@@ -14,7 +14,7 @@ const repo = path.resolve(import.meta.dir, '..');
 const require = createRequire(import.meta.url);
 
 for (const [directory, info] of windowsNativePackages) {
-  test(info.module + ': ships RNW autolinking and the x64 native runtime', () => {
+  test(info.module + ': ships RNW autolinking and both Windows runtimes', () => {
     const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'supramark-win-publish-'));
     try {
       const stage = path.join(root, 'package');
@@ -25,16 +25,24 @@ for (const [directory, info] of windowsNativePackages) {
         /Missing Windows build artifact/
       );
 
-      const native = path.join(root, directory.split('/')[1]);
-      for (const file of [
-        'bin/' + info.library + '.dll',
-        'lib/' + info.library + '.lib',
-        'include/' + info.header,
-      ]) {
-        const dest = path.join(native, file);
-        mkdirSync(path.dirname(dest), { recursive: true });
-        writeFileSync(dest, file);
+      const crate = directory.split('/')[1];
+      const x64Header = path.join(root, 'x64', crate, 'include', info.header);
+      mkdirSync(path.dirname(x64Header), { recursive: true });
+      writeFileSync(x64Header, 'shared header');
+      for (const arch of ['x64', 'arm64']) {
+        for (const file of ['bin/' + info.library + '.dll', 'lib/' + info.library + '.lib']) {
+          const dest = path.join(root, arch, crate, file);
+          mkdirSync(path.dirname(dest), { recursive: true });
+          writeFileSync(dest, arch);
+        }
       }
+      const armImportLibrary = path.join(root, 'arm64', crate, 'lib', info.library + '.lib');
+      unlinkSync(armImportLibrary);
+      assert.throws(
+        () => stageWindowsNativePackage(repo, root, directory, stage, manifest),
+        /Missing Windows build artifact.*arm64/
+      );
+      writeFileSync(armImportLibrary, 'arm64');
       stageWindowsNativePackage(repo, root, directory, stage, manifest);
       verifyWindowsNativePackage(directory, stage);
       const config = require(path.join(stage, 'react-native.config.js'));
@@ -50,7 +58,12 @@ for (const [directory, info] of windowsNativePackages) {
       assert.ok(xml.includes(info.library + '.lib'));
       assert.ok(xml.includes(info.header));
       assert.ok(manifest.files.includes('windows'));
-      unlinkSync(path.join(stage, 'windows/Frameworks/x64/bin', info.library + '.dll'));
+      for (const arch of ['x64', 'arm64']) {
+        for (const file of ['bin/' + info.library + '.dll', 'lib/' + info.library + '.lib']) {
+          assert.equal(readFileSync(path.join(stage, 'windows/Frameworks', arch, file), 'utf8'), arch);
+        }
+      }
+      unlinkSync(path.join(stage, 'windows/Frameworks/arm64/bin', info.library + '.dll'));
       assert.throws(
         () => verifyWindowsNativePackage(directory, stage),
         /Missing installed Windows native asset/

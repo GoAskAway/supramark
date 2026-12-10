@@ -247,12 +247,15 @@ try {
     writeFileSync(path.join(stage, 'src/index.ts'), 'export {};\n');
     const windows = windowsNativePackages.get(directory)!;
     const windowsArtifacts = path.join(fixture, 'windows-native');
-    for (const relative of [
-      'bin/' + windows.library + '.dll',
-      'lib/' + windows.library + '.lib',
-      'include/' + windows.header,
+    const crate = directory.split('/')[1];
+    for (const [arch, relative] of [
+      ['x64', 'include/' + windows.header],
+      ['x64', 'bin/' + windows.library + '.dll'],
+      ['x64', 'lib/' + windows.library + '.lib'],
+      ['arm64', 'bin/' + windows.library + '.dll'],
+      ['arm64', 'lib/' + windows.library + '.lib'],
     ]) {
-      const file = path.join(windowsArtifacts, directory.split('/')[1], relative);
+      const file = path.join(windowsArtifacts, arch, crate, relative);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, binary);
     }
