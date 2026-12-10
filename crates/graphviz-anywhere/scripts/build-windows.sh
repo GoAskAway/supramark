@@ -51,16 +51,15 @@ esac
 BUILD_DIR="${BUILD_DIR:-${PROJECT_ROOT}/build/windows-${ARCH}}"
 INSTALL_DIR="${INSTALL_DIR:-${PROJECT_ROOT}/output/windows-${ARCH}}"
 
-# Graphviz vendors x64-only Windows dependencies (GD/Cairo/Pango) in its
-# source tree. Native ARM64 builds must not auto-discover or link them. The
-# wrapper's DOT-to-SVG surface only needs Graphviz's core renderer/layout
-# targets, so disabling these optional plugins preserves the supported API.
-WINDOWS_ARCH_CMAKE_ARGS=()
+# The DOT-to-SVG targets do not use GD. Skip discovery on both architectures
+# so FindGD cannot pick up an incompatible host gdlib-config on Windows.
+WINDOWS_ARCH_CMAKE_ARGS=(-DCMAKE_DISABLE_FIND_PACKAGE_GD=TRUE)
+
+# Graphviz vendors x64-only Cairo/Pango libraries. Keep them out of ARM64 builds.
 if [ "${ARCH}" = "arm64" ]; then
     WINDOWS_ARCH_CMAKE_ARGS+=(
         -DCMAKE_DISABLE_FIND_PACKAGE_CAIRO=TRUE
         -DCMAKE_DISABLE_FIND_PACKAGE_PANGOCAIRO=TRUE
-        -DCMAKE_DISABLE_FIND_PACKAGE_GD=TRUE
         -DWITH_GHOSTSCRIPT=OFF
         -DWITH_GDK=OFF
         -DWITH_GTK=OFF
