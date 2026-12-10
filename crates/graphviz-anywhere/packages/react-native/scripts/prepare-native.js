@@ -38,6 +38,7 @@ const CAPI_HEADER = path.join(CRATE_ROOT, 'capi', 'graphviz_api.h');
 //    (single-sourced — no separate android/libs copy). ───────────────────────
 const ANDROID_ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
 const ANDROID_JNILIBS_DEST = path.join(PKG_DIR, 'android', 'src', 'main', 'jniLibs');
+const ANDROID_INCLUDE_DEST = path.join(PKG_DIR, 'android', 'src', 'main', 'jni', 'include');
 
 // ── iOS: the static XCFramework produced by build-ios.sh. ────────────────────
 const IOS_XCFRAMEWORK_SRC = path.join(OUTPUT_DIR, 'ios', 'Graphviz.xcframework');
@@ -97,7 +98,10 @@ function prepareAndroid() {
     anyFound = true;
     console.log(`OK Android ${abi}: libgraphviz_api.so -> jniLibs/${abi}/`);
   }
-  if (!anyFound) {
+  if (anyFound) {
+    fs.mkdirSync(ANDROID_INCLUDE_DEST, { recursive: true });
+    fs.copyFileSync(CAPI_HEADER, path.join(ANDROID_INCLUDE_DEST, 'graphviz_api.h'));
+  } else {
     console.warn('   Run `./scripts/build-android.sh` at the crate root first.');
   }
   return anyFound;

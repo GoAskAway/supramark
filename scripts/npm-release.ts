@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import {
+  androidSharedLibraryFiles,
   diagramNativeFiles,
   diagramNativeLicense,
   diagramNativePackages,
@@ -36,6 +37,22 @@ if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
 
 const selectionPackage = 'packages/renderers/rn-selection';
 const selectionMacOSDirectory = 'native/macos';
+const androidNativeFiles = new Map([
+  [
+    'crates/supramark-markdown/packages/react-native',
+    [
+      'android/src/main/jni/include/supramark_markdown.h',
+      ...androidSharedLibraryFiles('libsupramark_markdown_native.so'),
+    ],
+  ],
+  [
+    'crates/graphviz-anywhere/packages/react-native',
+    [
+      'android/src/main/jni/include/graphviz_api.h',
+      ...androidSharedLibraryFiles('libgraphviz_api.so'),
+    ],
+  ],
+]);
 const iosNativePackages = new Map<string, readonly [string, string, string]>([
   [
     'crates/supramark-markdown/packages/react-native',
@@ -403,6 +420,9 @@ function pack(output: string): void {
         for (const file of iosFrameworkFiles(iosNative)) {
           if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
         }
+      }
+      for (const file of androidNativeFiles.get(pkg.directory) ?? []) {
+        if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
       }
       if (
         pkg.directory.endsWith('/packages/web') &&

@@ -6,6 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 
 const reactNativeVersion = '0.81.5';
 const adapters = ['d2', 'mermaid', 'plantuml'];
+const abis = ['arm64-v8a', 'x86'];
 const apkPath = 'android/app/build/outputs/apk/release/app-release.apk';
 const applicationId = 'com.supramark.releasesmoke';
 const passed = 'SUPRAMARK_ANDROID_SMOKE_PASSED';
@@ -15,6 +16,9 @@ function build(tarballDirectory, fixture) {
   const tarballs = JSON.parse(readFileSync(path.join(tarballDirectory, 'packages.json'), 'utf8'));
   const packageNames = [
     ...adapters.map(engine => `@goaskaway/supramark-${engine}-native-rn`),
+    '@goaskaway/supramark-markdown-native-rn',
+    '@goaskaway/supramark-markdown-web',
+    '@goaskaway/supramark-core',
     '@goaskaway/supramark-engines',
     '@goaskaway/graphviz-anywhere-rn',
     '@goaskaway/graphviz-anywhere-web',
@@ -55,23 +59,16 @@ function build(tarballDirectory, fixture) {
     ...dependencies,
   };
   writeFileSync(packageJson, JSON.stringify(app, null, 2));
-  // npm needs the DOT adapter as a direct tarball dependency to resolve the
-  // engine's unpublished version. PlantUML carries its own Graphviz library.
-  writeFileSync(
-    path.join(fixture, 'react-native.config.js'),
-    `module.exports = { dependencies: { '@goaskaway/graphviz-anywhere-rn': { platforms: { android: null } } } };\n`
-  );
-
   const gradleProperties = path.join(fixture, 'android/gradle.properties');
   writeFileSync(
     gradleProperties,
     readFileSync(gradleProperties, 'utf8').replace(/^reactNativeArchitectures=.*\r?\n/m, '')
   );
-  // Select x86 through the app's ABI filter so the adapter projects exercise
-  // their defaults with reactNativeArchitectures unset.
+  // Build for ARM64 and for the x86 test emulator, with the adapter projects
+  // using their default ABI filters.
   appendFileSync(
     path.join(fixture, 'android/app/build.gradle'),
-    `\nandroid {\n    defaultConfig {\n        applicationId "${applicationId}"\n        ndk { abiFilters "x86" }\n    }\n}\n`
+    `\nandroid {\n    defaultConfig {\n        applicationId "${applicationId}"\n        ndk { abiFilters ${abis.map(abi => `"${abi}"`).join(', ')} }\n    }\n}\n`
   );
   const gradle = path.join(fixture, 'android/build.gradle');
   writeFileSync(gradle, readFileSync(gradle, 'utf8').replace('27.1.12297006', '27.2.12479018'));
@@ -81,10 +78,21 @@ function build(tarballDirectory, fixture) {
     `import React, { useEffect, useState } from 'react';
 import { AppRegistry, Text } from 'react-native';
 import { name } from './app.json';
+import { parseJsonNative } from '@goaskaway/supramark-markdown-native-rn';
+import { renderDot } from '@goaskaway/graphviz-anywhere-rn';
 import { renderViaNative } from '@goaskaway/supramark-engines/rn';
 ${adapters.map(engine => `import '@goaskaway/supramark-${engine}-native-rn';`).join('\n')}
 
-async function renderDiagrams() {
+async function verifyNativePackages() {
+  const ast = JSON.parse(await parseJsonNative('# Android smoke test'));
+  if (ast.children[0]?.type !== 'heading') {
+    throw new Error('Unexpected native Markdown output');
+  }
+  const dot = await renderDot('digraph { a -> b }');
+  if (!dot.includes('<svg')) {
+    throw new Error('Graphviz did not render an SVG');
+  }
+
   for (const [engine, source] of [
     ['d2', 'a -> b'],
     ['mermaid', 'flowchart TD\\nA-->B'],
@@ -99,9 +107,9 @@ async function renderDiagrams() {
 }
 
 function App() {
-  const [status, setStatus] = useState('Rendering diagrams');
+  const [status, setStatus] = useState('Verifying native packages');
   useEffect(() => {
-    renderDiagrams()
+    verifyNativePackages()
       .then(() => setStatus('${passed}'))
       .catch(error => setStatus('${failed}: ' + error.message));
   }, []);
@@ -123,20 +131,25 @@ AppRegistry.registerComponent(name, () => App);
   const files = new Set(
     execFileSync('unzip', ['-Z1', path.join(fixture, apkPath)], { encoding: 'utf8' }).split('\n')
   );
-  for (const engine of adapters) {
-    for (const library of [`libsupramark_${engine}_jni.so`, `libsupramark_${engine}_native.so`]) {
-      assert.ok(files.has(`lib/x86/${library}`), `x86 APK is missing ${library}`);
+  const libraries = [
+    ...[...adapters, 'markdown'].flatMap(engine => [
+      `libsupramark_${engine}_jni.so`,
+      `libsupramark_${engine}_native.so`,
+    ]),
+    'libgraphviz_jni.so',
+    'libgraphviz_api.so',
+    'libsupramark_plantuml_graphviz.so',
+  ];
+  for (const abi of abis) {
+    for (const library of libraries) {
+      assert.ok(files.has(`lib/${abi}/${library}`), `APK is missing ${library} for ${abi}`);
     }
   }
-  assert.ok(
-    files.has('lib/x86/libsupramark_plantuml_graphviz.so'),
-    'x86 APK is missing PlantUML Graphviz'
+  const packagedAbis = new Set(
+    [...files].flatMap(file => /^lib\/([^/]+)\/[^/]+$/.exec(file)?.[1] ?? [])
   );
-  assert.ok(
-    ![...files].some(file => /^lib\/[^/]+\/[^/]+/.test(file) && !file.startsWith('lib/x86/')),
-    'APK contains other ABIs'
-  );
-  console.log('Verified all three x86 diagram bridges in the release APK');
+  assert.deepEqual(packagedAbis, new Set(abis), 'Unexpected ABIs in the APK');
+  console.log(`Verified native libraries for ${abis.join(', ')} in the release APK`);
 }
 
 function adb(...args) {

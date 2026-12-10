@@ -17,10 +17,9 @@ if(NOT EXISTS "${GRAPHVIZ_API_LIB}")
   )
 endif()
 
-# The C ABI header is canonical at the crate root (capi/graphviz_api.h); inline
-# it via an include path so we never duplicate the source of truth. From this
-# CMakeLists (android/src/main) the crate root is five levels up.
-set(GRAPHVIZ_API_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../capi")
+# The release and prepare-native scripts stage the C API header alongside the JNI
+# sources so the installed package can build independently of the source tree.
+set(GRAPHVIZ_API_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/jni/include")
 
 add_library(graphviz_core SHARED IMPORTED)
 set_target_properties(graphviz_core PROPERTIES

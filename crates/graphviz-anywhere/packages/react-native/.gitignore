@@ -3,6 +3,7 @@
 # binaries to git; they ship in the npm tarball via package.json `files[]`
 # (staged at prepack time), not from the repo.
 android/src/main/jniLibs/
+android/src/main/jni/include/graphviz_api.h
 ios/Frameworks/
 macos/Frameworks/
 windows/Frameworks/
