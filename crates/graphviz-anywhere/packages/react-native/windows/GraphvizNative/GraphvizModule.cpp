@@ -2,14 +2,14 @@
  * GraphvizModule.cpp (Windows)
  *
  * C++/WinRT React Native module implementation for Windows.
- * Manages a singleton Graphviz context with mutex-protected access.
- * Promise resolution dispatches work via the thread pool.
+ * Serializes rendering through a context retained by background workers.
  *
  * Licensed under the Apache License, Version 2.0
  */
 
 #include "GraphvizModule.h"
 
+#include <mutex>
 #include <thread>
 #include <cstring>
 
@@ -18,23 +18,29 @@ namespace GraphvizNative {
 static const char kBase64Table[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-GraphvizModule::GraphvizModule() : m_context(nullptr) {}
+// Graphviz layout shares mutable state across contexts and RNW instances.
+static std::mutex graphvizMutex;
 
-GraphvizModule::~GraphvizModule() {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_context) {
-        gv_context_free(m_context);
-        m_context = nullptr;
-    }
-}
+struct GraphvizModule::RenderState {
+    gv_context_t* context = nullptr;
 
-gv_context_t* GraphvizModule::ensureContext() {
-    // Caller must hold m_mutex
-    if (!m_context) {
-        m_context = gv_context_new();
+    ~RenderState() {
+        if (context) {
+            std::lock_guard<std::mutex> lock(graphvizMutex);
+            gv_context_free(context);
+        }
     }
-    return m_context;
-}
+
+    gv_context_t* ensureContext() {
+        // Caller must hold graphvizMutex.
+        if (!context) {
+            context = gv_context_new();
+        }
+        return context;
+    }
+};
+
+GraphvizModule::GraphvizModule() : m_renderState(std::make_shared<RenderState>()) {}
 
 std::string GraphvizModule::errorCodeToString(gv_error_t err) {
     switch (err) {
@@ -93,13 +99,14 @@ void GraphvizModule::renderDot(
     std::string format,
     React::ReactPromise<std::string> promise) noexcept {
 
-    // Dispatch to a worker thread to avoid blocking the JS thread
-    std::thread([this, dot = std::move(dot), engine = std::move(engine),
+    // The worker keeps its context alive across an RNW reload.
+    std::thread([state = m_renderState, dot = std::move(dot), engine = std::move(engine),
                  format = std::move(format), promise = std::move(promise)]() mutable {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::unique_lock<std::mutex> lock(graphvizMutex);
 
-        gv_context_t* ctx = ensureContext();
+        gv_context_t* ctx = state->ensureContext();
         if (!ctx) {
+            lock.unlock();
             promise.Reject(React::ReactError{
                 "NOT_INITIALIZED",
                 "Failed to initialize Graphviz context"
@@ -118,6 +125,7 @@ void GraphvizModule::renderDot(
             &outData,
             &outLength
         );
+        lock.unlock();
 
         if (err != GV_OK) {
             std::string code = errorCodeToString(err);

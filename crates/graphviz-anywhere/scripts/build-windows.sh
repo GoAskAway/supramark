@@ -5,7 +5,7 @@
 # Requires: CMake, MSVC 2019+ (via Visual Studio or Build Tools), Git Bash/MSYS2
 #
 # Usage:
-#   ./scripts/build-windows.sh [--arch x86_64|arm64]
+#   ./scripts/build-windows.sh [--with-expat] [--arch x86_64|arm64]
 #
 # Environment variables:
 #   BUILD_DIR   - Build directory (default: build/windows-<arch>)
@@ -27,10 +27,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 ARCH="x86_64"
+WITH_EXPAT=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --arch) ARCH="$2"; shift 2 ;;
+        --with-expat) WITH_EXPAT=true; shift ;;
         *) log_error "Unknown option: $1"; exit 1 ;;
     esac
 done
@@ -51,16 +53,15 @@ esac
 BUILD_DIR="${BUILD_DIR:-${PROJECT_ROOT}/build/windows-${ARCH}}"
 INSTALL_DIR="${INSTALL_DIR:-${PROJECT_ROOT}/output/windows-${ARCH}}"
 
-# Graphviz vendors x64-only Windows dependencies (GD/Cairo/Pango) in its
-# source tree. Native ARM64 builds must not auto-discover or link them. The
-# wrapper's DOT-to-SVG surface only needs Graphviz's core renderer/layout
-# targets, so disabling these optional plugins preserves the supported API.
-WINDOWS_ARCH_CMAKE_ARGS=()
+# The DOT-to-SVG targets do not use GD. Skip discovery on both architectures
+# so FindGD cannot pick up an incompatible host gdlib-config on Windows.
+WINDOWS_ARCH_CMAKE_ARGS=(-DCMAKE_DISABLE_FIND_PACKAGE_GD=TRUE)
+
+# Graphviz vendors x64-only Cairo/Pango libraries. Keep them out of ARM64 builds.
 if [ "${ARCH}" = "arm64" ]; then
     WINDOWS_ARCH_CMAKE_ARGS+=(
         -DCMAKE_DISABLE_FIND_PACKAGE_CAIRO=TRUE
         -DCMAKE_DISABLE_FIND_PACKAGE_PANGOCAIRO=TRUE
-        -DCMAKE_DISABLE_FIND_PACKAGE_GD=TRUE
         -DWITH_GHOSTSCRIPT=OFF
         -DWITH_GDK=OFF
         -DWITH_GTK=OFF
@@ -118,12 +119,31 @@ mkdir -p "${BUILD_DIR}"
 GV_PATCHED="${BUILD_DIR}/graphviz-src"
 prepare_graphviz_source "${GV_PATCHED}"
 
-# Configure Graphviz (expat disabled — see GV_CMAKE_COMMON_ARGS which sets
-# WITH_EXPAT=OFF for 14.x. We build without HTML-label parsing on Windows
-# to match the 12.x-era behavior of this script. Graphviz 14.x's bundled
-# FindEXPAT on the windows-latest runner picks up a system expat that
-# doesn't expose its include dir on the vcxproj command line, which is why
-# htmllex.c fails with "Cannot open include file: 'expat.h'".)
+GV_RUNTIME_LIBS=()
+EXPAT_C_FLAGS=""
+if "$WITH_EXPAT"; then
+    EXPAT_VERSION=2.11.0
+    expat_src="${BUILD_DIR}/expat-${EXPAT_VERSION}-src"
+    expat_build="${BUILD_DIR}/expat-${EXPAT_VERSION}-build"
+    expat_install="${BUILD_DIR}/expat-${EXPAT_VERSION}-install"
+    expat_lib="${expat_install}/lib/libexpatMD.lib"
+    if [ ! -f "${expat_lib}" ]; then
+        download_expat "${expat_src}"
+        MSYS2_ARG_CONV_EXCL='-DCMAKE_C_FLAGS' \
+        build_expat "${expat_src}" "${expat_build}" "${expat_install}" \
+            -G "${VS_GENERATOR}" -A "${CMAKE_PLATFORM}" -DEXPAT_SHARED_LIBS=OFF \
+            "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS:-} /utf-8"
+    fi
+    verify_output "${expat_lib}" "Static Expat library"
+    WINDOWS_ARCH_CMAKE_ARGS+=(
+        -DWITH_EXPAT=ON
+        "-DEXPAT_INCLUDE_DIR=${expat_install}/include"
+        "-DEXPAT_LIBRARY=${expat_lib}"
+    )
+    EXPAT_C_FLAGS=" /DXML_STATIC"
+    GV_RUNTIME_LIBS+=("${expat_lib}")
+fi
+
 log_info "Configuring Graphviz..."
 mkdir -p "${BUILD_DIR}/graphviz"
 # MSVC source encoding: on Chinese Windows (code page 936/GBK), MSVC parses
@@ -144,9 +164,14 @@ cmake -S "${GV_PATCHED}" -B "${BUILD_DIR}/graphviz" \
     -G "${VS_GENERATOR}" -A "${CMAKE_PLATFORM}" \
     "${GV_CMAKE_COMMON_ARGS[@]}" \
     "${WINDOWS_ARCH_CMAKE_ARGS[@]}" \
-    -DCMAKE_C_FLAGS="${CMAKE_C_FLAGS:-} /utf-8" \
+    -DCMAKE_C_FLAGS="${CMAKE_C_FLAGS:-} /utf-8${EXPAT_C_FLAGS}" \
     -DCMAKE_CXX_FLAGS="${CMAKE_CXX_FLAGS:-} /utf-8" \
     -DCMAKE_INSTALL_PREFIX="${BUILD_DIR}/graphviz-install"
+
+if "$WITH_EXPAT" && ! grep -Eq '^#define HAVE_EXPAT([[:space:]]|$)' "${BUILD_DIR}/graphviz/config.h"; then
+    log_error "Graphviz HTML labels are disabled for ${ARCH}"
+    exit 1
+fi
 
 log_info "Building Graphviz library targets..."
 cmake --build "${BUILD_DIR}/graphviz" --config Release --parallel \
@@ -183,7 +208,7 @@ target_compile_definitions(graphviz_api PRIVATE
     PACKAGE_VERSION="${GV_VERSION}"
 )
 
-target_link_libraries(graphviz_api PRIVATE ${GV_ALL_LIBS})
+target_link_libraries(graphviz_api PRIVATE ${GV_ALL_LIBS} ${GV_RUNTIME_LIBS})
 
 install(TARGETS graphviz_api
     RUNTIME DESTINATION bin
@@ -199,6 +224,7 @@ cmake -S "${BUILD_DIR}/wrapper" -B "${BUILD_DIR}/wrapper/build" \
     -DGV_BUILD_DIR="${BUILD_DIR}/graphviz" \
     -DGV_INSTALL_DIR="${GV_INSTALL}" \
     -DGV_VERSION="${GRAPHVIZ_VERSION}" \
+    -DGV_RUNTIME_LIBS="${GV_RUNTIME_LIBS[*]}" \
     -DCMAKE_C_FLAGS="${CMAKE_C_FLAGS:-} /utf-8" \
     -DCMAKE_CXX_FLAGS="${CMAKE_CXX_FLAGS:-} /utf-8" \
     -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}"
@@ -290,7 +316,7 @@ log_info "Merging ${#GV_LIBS[@]} Graphviz lib(s) + wrapper obj into graphviz_api
 STATIC_OUT_WIN="$(cygpath -w "${INSTALL_DIR}/lib/graphviz_api_static.lib")"
 WRAPPER_OBJ_WIN="$(cygpath -w "${WRAPPER_OBJ}")"
 GV_LIBS_WIN=()
-for lib in "${GV_LIBS[@]}"; do
+for lib in "${GV_LIBS[@]}" "${GV_RUNTIME_LIBS[@]}"; do
     GV_LIBS_WIN+=("$(cygpath -w "$lib")")
 done
 

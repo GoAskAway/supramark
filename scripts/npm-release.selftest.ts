@@ -25,6 +25,7 @@ import {
   stageDiagramNativePackage,
   verifyDiagramNativePackage,
 } from './npm-release-native';
+import { stageWindowsNativePackage, windowsNativeFiles, windowsNativePackages } from './npm-release-windows';
 
 // No native compiler, CocoaPods, registry access, or binary build is needed here.
 // Full installed universal-binary / CocoaPods / Metro checks live in `verify`.
@@ -244,12 +245,27 @@ try {
     writeFileSync(path.join(stage, dylib), binary);
     writeFileSync(path.join(stage, header), '// native FFI header fixture\n');
     writeFileSync(path.join(stage, 'src/index.ts'), 'export {};\n');
+    const windows = windowsNativePackages.get(directory)!;
+    const windowsArtifacts = path.join(fixture, 'windows-native');
+    const crate = directory.split('/')[1];
+    for (const [arch, relative] of [
+      ['x64', 'include/' + windows.header],
+      ['x64', 'bin/' + windows.library + '.dll'],
+      ['x64', 'lib/' + windows.library + '.lib'],
+      ['arm64', 'bin/' + windows.library + '.dll'],
+      ['arm64', 'lib/' + windows.library + '.lib'],
+    ]) {
+      const file = path.join(windowsArtifacts, arch, crate, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, binary);
+    }
+    stageWindowsNativePackage(repo, windowsArtifacts, directory, stage, manifest);
     stageDiagramNativePackage(repo, directory, stage, manifest);
     writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
 
     test(`${info.engine}: package supports iOS, Android and macOS discovery`, () => {
       verifyDiagramNativePackage(directory, stage);
-      assert.ok(!manifest.files.some(entry => /^!?(?:windows|scripts)(?:\/|$)/.test(entry)));
+      assert.ok(!manifest.files.some(entry => /^!?scripts(?:\/|$)/.test(entry)));
       assert.ok(manifest.files.includes('android'));
       assert.ok(manifest.files.includes('react-native.config.js'));
       const podspec = readFileSync(path.join(stage, `${info.module}.podspec`), 'utf8');
@@ -280,7 +296,7 @@ try {
         assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
         assert.match(rootLicense, /native library: Apache-2\.0/);
         assert.match(rootLicense, /Bundled Graphviz library: EPL-2\.0/);
-        assert.match(rootLicense, /Bundled Android Expat library: MIT/);
+        assert.match(rootLicense, /Bundled Android and Windows Expat library: MIT/);
         assert.deepEqual(
           readFileSync(path.join(stage, 'LICENSES/expat-MIT.txt')),
           readFileSync(path.join(repo, 'crates/graphviz-anywhere/LICENSES/expat-MIT.txt'))
@@ -397,7 +413,9 @@ try {
       const files = new Set(packed.files.map(file => file.path));
       for (const file of diagramNativeFiles(info))
         assert.ok(files.has(file), `Tarball is missing ${file}`);
-      for (const file of files) assert.doesNotMatch(file, /^(?:windows|scripts)\//);
+      for (const file of windowsNativeFiles(windows))
+        assert.ok(files.has(file), `Tarball is missing ${file}`);
+      for (const file of files) assert.doesNotMatch(file, /^scripts\//);
     });
   }
 } finally {

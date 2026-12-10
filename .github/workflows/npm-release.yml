@@ -13,21 +13,78 @@ on:
       - 'scripts/ios-native-link-smoke.c'
       - 'scripts/build-ios-xcframework.sh'
       - 'scripts/build-macos-xcframeworks.sh'
+      - 'scripts/build-windows-npm-native.sh'
       - 'crates/*/packages/react-native/**'
+      - 'crates/*/scripts/build-windows.sh'
       - 'crates/graphviz-anywhere/scripts/build-android.sh'
       - 'crates/graphviz-anywhere/scripts/build-ios.sh'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: supramark-npm-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  release-archive:
+    name: Resolve existing npm tarballs
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.archive.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve the original archive for a retry
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/npm-release-recovery.test.mjs
+          node scripts/npm-release-recovery.mjs
+
+  windows-native:
+    name: Build Windows npm inputs (${{ matrix.arch }})
+    needs: release-archive
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    if: needs.release-archive.outputs.run_id == ''
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Graphviz build tools
+        shell: pwsh
+        run: |
+          choco install winflexbison3 pkgconfiglite -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and archive Windows native inputs
+        shell: bash
+        run: |
+          native_dir="$(cygpath -u "$RUNNER_TEMP")/supramark-windows-native"
+          bash scripts/build-windows-npm-native.sh "$native_dir" "${{ matrix.arch }}"
+          tar -czf "$native_dir.tar.gz" -C "$native_dir" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supramark-windows-native-${{ matrix.arch }}
+          path: ${{ runner.temp }}/supramark-windows-native.tar.gz
+          if-no-files-found: error
+
   pack:
     name: Build and pack npm packages
+    needs: [release-archive, windows-native]
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -78,6 +135,9 @@ jobs:
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check Windows package staging
+        run: bun test scripts/npm-release-windows.test.ts
+
       - name: Build the npm package inputs
         run: |
           bash scripts/build-ios-npm-native.sh
@@ -87,7 +147,22 @@ jobs:
           bun run --cwd crates/graphviz-anywhere/packages/web build
           bun run build:wasm
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: supramark-windows-native-*
+          path: ${{ runner.temp }}
+
+      - name: Extract the Windows build artifacts
+        run: |
+          for arch in x64 arm64; do
+            destination="$RUNNER_TEMP/supramark-windows-native/$arch"
+            mkdir -p "$destination"
+            tar -xzf "$RUNNER_TEMP/supramark-windows-native-$arch/supramark-windows-native.tar.gz" -C "$destination"
+          done
+
       - name: Pack and verify the release
+        env:
+          SUPRAMARK_NPM_WINDOWS_DIR: ${{ runner.temp }}/supramark-windows-native
         run: |
           bun scripts/npm-release.ts pack "${RUNNER_TEMP}/supramark-npm"
           bun scripts/npm-release.ts verify "${RUNNER_TEMP}/supramark-npm"
@@ -100,7 +175,10 @@ jobs:
 
   ios-smoke:
     name: Link the iOS npm packages
-    needs: pack
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -116,13 +194,18 @@ jobs:
         with:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Install tarballs and build an iOS consumer
         run: node scripts/npm-release-ios-smoke.mjs build "${RUNNER_TEMP}/supramark-npm" "${RUNNER_TEMP}/supramark-ios-consumer"
 
   android-smoke:
     name: Smoke-test the Android npm packages
-    needs: pack
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -146,6 +229,8 @@ jobs:
         with:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Build a 32-bit Android consumer
         run: |
@@ -166,16 +251,53 @@ jobs:
           arch: x86
           script: node scripts/npm-release-android-smoke.mjs smoke "${RUNNER_TEMP}/supramark-android-consumer"
 
+  windows-smoke:
+    name: Smoke-test an RNW consumer (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    needs: [release-archive, pack]
+    if: >-
+      ${{ !cancelled() && needs.release-archive.result == 'success' &&
+          (needs.pack.result == 'success' || needs.release-archive.outputs.run_id != '') }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: supramark-npm
+          path: ${{ runner.temp }}/supramark-npm
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
+
+      - name: Install, autolink, and test a Windows consumer
+        shell: pwsh
+        run: |
+          # C++/WinRT projections can exceed MAX_PATH under deeply nested npm packages.
+          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/smk" -Architecture ${{ matrix.arch }}
+
   publish:
     name: Publish @goaskaway packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm/v') && github.repository == 'GoAskAway/supramark'
-    needs: [ios-smoke, android-smoke]
+    needs: [release-archive, ios-smoke, android-smoke, windows-smoke]
     runs-on: ubuntu-latest
     concurrency:
       group: goaskaway-supramark-npm-publish
       queue: max
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/setup-node@v4
@@ -187,6 +309,8 @@ jobs:
         with:
           name: supramark-npm
           path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release-archive.outputs.run_id || github.run_id }}
 
       - name: Publish verified tarballs
         env:
