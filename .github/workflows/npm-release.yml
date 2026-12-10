@@ -47,8 +47,9 @@ jobs:
       - name: Build and archive Windows native inputs
         shell: bash
         run: |
-          bash scripts/build-windows-npm-native.sh "$RUNNER_TEMP/supramark-windows-native"
-          tar -czf "$RUNNER_TEMP/supramark-windows-native.tar.gz" -C "$RUNNER_TEMP/supramark-windows-native" .
+          native_dir="$(cygpath -u "$RUNNER_TEMP")/supramark-windows-native"
+          bash scripts/build-windows-npm-native.sh "$native_dir"
+          tar -czf "$native_dir.tar.gz" -C "$native_dir" .
 
       - uses: actions/upload-artifact@v4
         with:
