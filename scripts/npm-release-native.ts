@@ -3,7 +3,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'no
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-// Graphviz is statically linked into the PlantUML dylib, and our build applies
+// PlantUML bundles Graphviz, and the native builds apply
 // one local patch to that pinned revision. Redistributing the binary therefore
 // needs the EPL-2.0 text plus a notice describing the modification and how to
 // obtain the corresponding source (EPL-2.0 section 3.1). The selftest asserts
@@ -136,9 +136,10 @@ function bundledNotice(info: DiagramNativePackage): string {
 =================================================
 
 ${bundled.label} ${bundled.version} is statically linked into
-libsupramark_${info.engine}_native.dylib on macOS and the PlantUML archive on
-iOS, and ships as libsupramark_plantuml_graphviz.so on Android. All builds apply
-one local patch to the pinned upstream revision before linking.
+libsupramark_${info.engine}_native.dylib on macOS, the PlantUML archive on iOS,
+and supramark_plantuml_native.dll on Windows. It ships as
+libsupramark_plantuml_graphviz.so on Android. All builds apply one local patch
+to the pinned upstream revision before linking.
 
 The Android library statically links Expat for HTML labels. See expat-MIT.txt
 for Expat's license and copyright notice.
@@ -164,8 +165,8 @@ To obtain it:
   git -C graphviz apply "\${SRC}/${bundled.patch}"
 
 The Supramark source repository carries the build recipes in
-scripts/build-ios-npm-native.sh, scripts/build-macos-xcframeworks.sh, and
-scripts/build-android-diagram-native.sh.
+scripts/build-ios-npm-native.sh, scripts/build-macos-xcframeworks.sh,
+scripts/build-android-diagram-native.sh, and scripts/build-windows-npm-native.sh.
 `;
 }
 
@@ -179,21 +180,9 @@ export function stageDiagramNativePackage(
   if (!info) throw new Error(`Unknown diagram native package: ${directory}`);
   assert.equal(manifest.license, diagramNativeLicense(info));
 
-  // Omit the unsupported Windows project and monorepo scripts.
+  // The monorepo staging scripts are only usable from a source checkout.
   manifest.files = (manifest.files ?? []).filter(
-    entry => !/^!?(?:windows|scripts)(?:\/|$)/.test(entry)
-  );
-  manifest.files.push('react-native.config.js');
-  writeFileSync(
-    path.join(stage, 'react-native.config.js'),
-    `module.exports = {
-  dependency: {
-    platforms: {
-      windows: null,
-    },
-  },
-};
-`
+    entry => !/^!?scripts(?:\/|$)/.test(entry)
   );
   for (const license of new Set([info.wrapperLicense, info.nativeLicense])) {
     cpSync(
@@ -259,7 +248,9 @@ export function stageDiagramNativePackage(
       `Android prebuilt libraries are included for ${androidAbis.join(', ')}.`,
       'Requires React Native 0.81 or newer.',
       '',
-      '## Usage on iOS, macOS and Android',
+      'Windows x64 packages include an autolinkable RNW module project and its runtime DLL.',
+      '',
+      '## Usage on iOS, macOS, Android, and Windows',
       '',
       'Install the adapter alongside the matching Supramark packages (installation order does not matter):',
       '',
@@ -267,7 +258,7 @@ export function stageDiagramNativePackage(
       `npm install ${manifest.name}@${manifest.version} @goaskaway/supramark-engines@${manifest.version}`,
       '```',
       '',
-      'Import it before the first diagram render in your iOS, macOS and Android app entry points.',
+      'Import it before the first diagram render in your app entry point.',
       'The import registers the adapter with the shared React Native engine.',
       'Keep imports at module scope and asynchronous work inside a function so Metro can wrap the module:',
       '',
@@ -286,10 +277,11 @@ export function stageDiagramNativePackage(
       '```',
       '',
       'Run `pod install` for iOS and macOS. Rebuild the app after installation to link the native adapter.',
+      'On Windows, autolink the installed module and rebuild your RNW application for x64.',
       '',
       '## Building native libraries from source',
       '',
-      'Build from the source checkout for Windows or custom native builds.',
+      'Build from the source checkout for custom native builds.',
       '',
       `- [${info.label} adapter source-build prerequisites](https://github.com/GoAskAway/supramark/tree/main/${directory}#build-prerequisites-monorepo-dev)`,
       '- [Native build and staging guide](https://github.com/GoAskAway/supramark/blob/main/docs/architecture/native-ffi-blockers.zh.md)',
@@ -303,7 +295,7 @@ export function stageDiagramNativePackage(
       `See LICENSE for the component-specific scope and LICENSES/${info.engine}-little.txt for the original native-library license and copyright notices.`,
       ...(info.bundled
         ? [
-            `The ${info.bundled.label} code bundled on iOS, macOS and Android is licensed under ${info.bundled.license}.`,
+            `The bundled ${info.bundled.label} code is licensed under ${info.bundled.license}.`,
             `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
             `See ${expatNotice} for the Expat library linked into the Android Graphviz binary.`,
           ]
@@ -321,8 +313,6 @@ export function verifyDiagramNativePackage(directory: string, packageRoot: strin
   }
   const require = createRequire(import.meta.url);
   const config = require(path.join(packageRoot, 'react-native.config.js'));
-  assert.equal(config.dependency?.platforms?.windows, null, 'Windows autolinking must be disabled');
-  assert.ok(!existsSync(path.join(packageRoot, 'windows')), 'Unexpected Windows native artifacts');
   for (const platform of ['android', 'ios', 'macos']) {
     assert.notEqual(
       config.dependency.platforms[platform],

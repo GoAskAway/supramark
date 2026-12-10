@@ -20,8 +20,15 @@ import {
   stageDiagramNativePackage,
   verifyDiagramNativePackage,
 } from './npm-release-native';
+import {
+  stageWindowsNativePackage,
+  verifyWindowsNativePackage,
+  windowsNativeFiles,
+  windowsNativePackages,
+} from './npm-release-windows';
 
 const repo = path.resolve(import.meta.dir, '..');
+const windowsArtifacts = path.resolve(process.env.SUPRAMARK_NPM_WINDOWS_DIR ?? path.join(repo, 'target/npm-windows-native'));
 const releaseCandidate = process.env.SUPRAMARK_NPM_RC;
 if (releaseCandidate !== undefined && !/^[1-9][0-9]*$/.test(releaseCandidate)) {
   throw new Error('SUPRAMARK_NPM_RC must be a positive release candidate number');
@@ -200,7 +207,7 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     manifest.peerDependencies = { ...manifest.peerDependencies, 'react-native': '>=0.81.0' };
     manifest.description =
       `React Native native adapter that renders ${diagramNative.label} diagrams to SVG. ` +
-      'Includes prebuilt native libraries for iOS, macOS and Android.';
+      'Includes prebuilt native libraries for iOS, macOS, Android, and Windows x64.';
   }
   return manifest;
 }
@@ -263,6 +270,7 @@ function pack(output: string): void {
       const diagramNative = diagramNativePackages.get(pkg.directory);
       const iosNative = iosNativePackages.get(pkg.directory);
       const frameworkName = iosNative ? `${iosNative[0]}.xcframework` : null;
+      const windowsNative = windowsNativePackages.get(pkg.directory);
       const stage = path.join(staging, String(index));
       mkdirSync(stage);
       for (const entry of [
@@ -274,7 +282,7 @@ function pack(output: string): void {
         'windows',
         'react-native.config.js',
       ]) {
-        if (diagramNative && entry === 'windows') continue;
+        if (windowsNative && entry === 'windows') continue;
         const input = path.join(source, entry);
         if (existsSync(input)) {
           cpSync(input, path.join(stage, entry), {
@@ -348,8 +356,10 @@ function pack(output: string): void {
         writeFileSync(entry, source);
         stageDiagramNativePackage(repo, pkg.directory, stage, manifest);
       }
+      if (windowsNative) stageWindowsNativePackage(repo, windowsArtifacts, pkg.directory, stage, manifest);
       writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
       if (diagramNative) verifyDiagramNativePackage(pkg.directory, stage);
+      if (windowsNative) verifyWindowsNativePackage(pkg.directory, stage);
 
       const result = execFileSync(
         'npm',
@@ -405,9 +415,14 @@ function pack(output: string): void {
           if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
         }
         for (const file of files) {
-          if (/^(?:windows|scripts)(?:\/|$)/.test(file)) {
+          if (/^scripts(?:\/|$)/.test(file)) {
             throw new Error(`${manifest.name}: unsupported native artifact in tarball: ${file}`);
           }
+        }
+      }
+      if (windowsNative) {
+        for (const file of windowsNativeFiles(windowsNative)) {
+          if (!files.has(file)) throw new Error(`${manifest.name}: missing ${file} in tarball`);
         }
       }
       tarballs.push({ name: packed.name, version: packed.version, filename: packed.filename });
@@ -507,6 +522,10 @@ function verify(output: string): void {
           }
         }
       }
+    }
+    for (const directory of windowsNativePackages.keys()) {
+      const pkg = packages.find(pkg => pkg.directory === directory)!;
+      verifyWindowsNativePackage(directory, path.join(fixture, 'node_modules', pkg.name));
     }
     for (const [directory, info] of diagramNativePackages) {
       const pkg = packages.find(pkg => pkg.directory === directory)!;

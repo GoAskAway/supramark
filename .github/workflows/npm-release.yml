@@ -13,7 +13,9 @@ on:
       - 'scripts/ios-native-link-smoke.c'
       - 'scripts/build-ios-xcframework.sh'
       - 'scripts/build-macos-xcframeworks.sh'
+      - 'scripts/build-windows-npm-native.sh'
       - 'crates/*/packages/react-native/**'
+      - 'crates/*/scripts/build-windows.sh'
       - 'crates/graphviz-anywhere/scripts/build-android.sh'
       - 'crates/graphviz-anywhere/scripts/build-ios.sh'
   workflow_dispatch:
@@ -26,8 +28,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-native:
+    name: Build Windows x64 npm inputs
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Graphviz build tools
+        shell: pwsh
+        run: |
+          choco install winflexbison3 pkgconfiglite -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and archive Windows native inputs
+        shell: bash
+        run: |
+          bash scripts/build-windows-npm-native.sh "$RUNNER_TEMP/supramark-windows-native"
+          tar -czf "$RUNNER_TEMP/supramark-windows-native.tar.gz" -C "$RUNNER_TEMP/supramark-windows-native" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supramark-windows-native
+          path: ${{ runner.temp }}/supramark-windows-native.tar.gz
+          if-no-files-found: error
+
   pack:
     name: Build and pack npm packages
+    needs: windows-native
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -78,6 +109,9 @@ jobs:
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check Windows package staging
+        run: bun test scripts/npm-release-windows.test.ts
+
       - name: Build the npm package inputs
         run: |
           bash scripts/build-ios-npm-native.sh
@@ -87,7 +121,19 @@ jobs:
           bun run --cwd crates/graphviz-anywhere/packages/web build
           bun run build:wasm
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: supramark-windows-native
+          path: ${{ runner.temp }}
+
+      - name: Extract the Windows build artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/supramark-windows-native"
+          tar -xzf "$RUNNER_TEMP/supramark-windows-native.tar.gz" -C "$RUNNER_TEMP/supramark-windows-native"
+
       - name: Pack and verify the release
+        env:
+          SUPRAMARK_NPM_WINDOWS_DIR: ${{ runner.temp }}/supramark-windows-native
         run: |
           bun scripts/npm-release.ts pack "${RUNNER_TEMP}/supramark-npm"
           bun scripts/npm-release.ts verify "${RUNNER_TEMP}/supramark-npm"
@@ -166,10 +212,36 @@ jobs:
           arch: x86
           script: node scripts/npm-release-android-smoke.mjs smoke "${RUNNER_TEMP}/supramark-android-consumer"
 
+  windows-smoke:
+    name: Build an RNW consumer from the npm tarballs
+    needs: pack
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: supramark-npm
+          path: ${{ runner.temp }}/supramark-npm
+
+      - name: Install, autolink, and build a Windows x64 consumer
+        shell: pwsh
+        run: |
+          ./scripts/npm-release-windows-smoke.ps1 "$env:RUNNER_TEMP/supramark-npm" "$env:RUNNER_TEMP/supramark-windows-consumer"
+
   publish:
     name: Publish @goaskaway packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm/v') && github.repository == 'GoAskAway/supramark'
-    needs: [ios-smoke, android-smoke]
+    needs: [ios-smoke, android-smoke, windows-smoke]
     runs-on: ubuntu-latest
     concurrency:
       group: goaskaway-supramark-npm-publish

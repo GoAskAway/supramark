@@ -25,6 +25,7 @@ import {
   stageDiagramNativePackage,
   verifyDiagramNativePackage,
 } from './npm-release-native';
+import { stageWindowsNativePackage, windowsNativeFiles, windowsNativePackages } from './npm-release-windows';
 
 // No native compiler, CocoaPods, registry access, or binary build is needed here.
 // Full installed universal-binary / CocoaPods / Metro checks live in `verify`.
@@ -244,12 +245,24 @@ try {
     writeFileSync(path.join(stage, dylib), binary);
     writeFileSync(path.join(stage, header), '// native FFI header fixture\n');
     writeFileSync(path.join(stage, 'src/index.ts'), 'export {};\n');
+    const windows = windowsNativePackages.get(directory)!;
+    const windowsArtifacts = path.join(fixture, 'windows-native');
+    for (const relative of [
+      'bin/' + windows.library + '.dll',
+      'lib/' + windows.library + '.lib',
+      'include/' + windows.header,
+    ]) {
+      const file = path.join(windowsArtifacts, directory.split('/')[1], relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, binary);
+    }
+    stageWindowsNativePackage(repo, windowsArtifacts, directory, stage, manifest);
     stageDiagramNativePackage(repo, directory, stage, manifest);
     writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
 
     test(`${info.engine}: package supports iOS, Android and macOS discovery`, () => {
       verifyDiagramNativePackage(directory, stage);
-      assert.ok(!manifest.files.some(entry => /^!?(?:windows|scripts)(?:\/|$)/.test(entry)));
+      assert.ok(!manifest.files.some(entry => /^!?scripts(?:\/|$)/.test(entry)));
       assert.ok(manifest.files.includes('android'));
       assert.ok(manifest.files.includes('react-native.config.js'));
       const podspec = readFileSync(path.join(stage, `${info.module}.podspec`), 'utf8');
@@ -397,7 +410,9 @@ try {
       const files = new Set(packed.files.map(file => file.path));
       for (const file of diagramNativeFiles(info))
         assert.ok(files.has(file), `Tarball is missing ${file}`);
-      for (const file of files) assert.doesNotMatch(file, /^(?:windows|scripts)\//);
+      for (const file of windowsNativeFiles(windows))
+        assert.ok(files.has(file), `Tarball is missing ${file}`);
+      for (const file of files) assert.doesNotMatch(file, /^scripts\//);
     });
   }
 } finally {
