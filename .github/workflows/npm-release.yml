@@ -147,7 +147,7 @@ jobs:
           name: supramark-npm
           path: ${{ runner.temp }}/supramark-npm
 
-      - name: Build a 32-bit Android consumer
+      - name: Build an Android consumer for ARM64 and x86
         run: |
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
           node scripts/npm-release-android-smoke.mjs build "${RUNNER_TEMP}/supramark-npm" "${RUNNER_TEMP}/supramark-android-consumer"
@@ -158,7 +158,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Render diagrams from the release APK
+      - name: Exercise native packages from the release APK
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 29

@@ -82,6 +82,10 @@ type NativeManifest = { name: string; version: string; license?: string; files?:
 const androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'];
 const expatNotice = 'LICENSES/expat-MIT.txt';
 
+export function androidSharedLibraryFiles(library: string): string[] {
+  return androidAbis.map(abi => `android/src/main/jniLibs/${abi}/${library}`);
+}
+
 export function diagramNativeLicense(info: DiagramNativePackage): string {
   const licenses = [info.wrapperLicense, info.nativeLicense];
   if (info.bundled) licenses.push(info.bundled.license, 'MIT');
@@ -109,12 +113,8 @@ export function diagramNativeFiles(info: DiagramNativePackage): string[] {
     `${androidMain}/jni/supramark_${info.engine}_jni.c`,
     `${androidJava}/${info.module.replace('Native', 'Module')}.java`,
     `${androidJava}/${info.module.replace('Native', 'Package')}.java`,
-    ...androidAbis.map(
-      abi => `${androidMain}/jniLibs/${abi}/libsupramark_${info.engine}_native.so`
-    ),
-    ...(info.bundled
-      ? androidAbis.map(abi => `${androidMain}/jniLibs/${abi}/libsupramark_plantuml_graphviz.so`)
-      : []),
+    ...androidSharedLibraryFiles(`libsupramark_${info.engine}_native.so`),
+    ...(info.bundled ? androidSharedLibraryFiles('libsupramark_plantuml_graphviz.so') : []),
     'react-native.config.js',
     'LICENSE',
     `LICENSES/${info.engine}-little.txt`,
