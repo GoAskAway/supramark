@@ -11,7 +11,7 @@
 
 #include <functional>
 #include <string>
-#include <mutex>
+#include <memory>
 
 #include <NativeModules.h>
 
@@ -25,7 +25,6 @@ REACT_MODULE(GraphvizModule, L"GraphvizNative")
 struct GraphvizModule {
 
     GraphvizModule();
-    ~GraphvizModule();
 
     REACT_METHOD(renderDot, L"renderDot")
     void renderDot(
@@ -38,10 +37,8 @@ struct GraphvizModule {
     void getVersion(React::ReactPromise<std::string> promise) noexcept;
 
 private:
-    gv_context_t* ensureContext();
-
-    gv_context_t* m_context;
-    std::mutex m_mutex;
+    struct RenderState;
+    std::shared_ptr<RenderState> m_renderState;
 
     static std::string errorCodeToString(gv_error_t err);
     static bool isTextFormat(const std::string& format);

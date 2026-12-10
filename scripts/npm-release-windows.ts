@@ -70,6 +70,7 @@ export const windowsNativePackages = new Map<string, WindowsNativePackage>([
   }],
 ]);
 
+const graphvizExpatNotice = 'LICENSES/expat-MIT.txt';
 const require = createRequire(import.meta.url);
 const projectName = (info: WindowsNativePackage) => info.module + 'WinRT';
 const projectFile = (info: WindowsNativePackage) => projectName(info) + '/' + projectName(info) + '.vcxproj';
@@ -121,6 +122,7 @@ export function windowsNativeFiles(info: WindowsNativePackage): string[] {
   const project = 'windows/' + projectName(info) + '/';
   return [
     'react-native.config.js',
+    ...(info.module === 'GraphvizNative' ? [graphvizExpatNotice] : []),
     ...templateFiles.map(file => project + file.replace(templateProject, projectName(info))),
     ...moduleFiles(info).map(file => project + file),
     ...nativeArtifacts(info).map(([, , file]) => 'windows/Frameworks/' + file),
@@ -150,6 +152,11 @@ export function stageWindowsNativePackage(
   for (const { source, dest } of artifacts) {
     mkdirSync(path.dirname(dest), { recursive: true });
     copyFileSync(source, dest);
+  }
+  if (info.module === 'GraphvizNative') {
+    mkdirSync(path.join(stage, 'LICENSES'), { recursive: true });
+    copyFileSync(path.join(repo, 'crates', crate, graphvizExpatNotice), path.join(stage, graphvizExpatNotice));
+    manifest.files = [...(manifest.files ?? []), graphvizExpatNotice];
   }
   const sourceProject = path.join(repo, directory, 'windows', info.sourceProject);
   for (const file of moduleFiles(info)) {

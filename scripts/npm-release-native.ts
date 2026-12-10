@@ -141,8 +141,8 @@ and supramark_plantuml_native.dll on Windows. It ships as
 libsupramark_plantuml_graphviz.so on Android. All builds apply one local patch
 to the pinned upstream revision before linking.
 
-The Android library statically links Expat for HTML labels. See expat-MIT.txt
-for Expat's license and copyright notice.
+The Android and Windows libraries statically link Expat for HTML labels.
+See expat-MIT.txt for Expat's license and copyright notice.
 
 Project:   ${bundled.label} (${bundled.homepage})
 Version:   ${bundled.version}
@@ -221,7 +221,7 @@ export function stageDiagramNativePackage(
         ...(info.bundled
           ? [
               `Bundled ${info.bundled.label} library: ${info.bundled.license}. See LICENSES/${info.bundled.name}-NOTICE.txt for the pinned revision and corresponding source.`,
-              `Bundled Android Expat library: MIT. See ${expatNotice}.`,
+              `Bundled Android and Windows Expat library: MIT. See ${expatNotice}.`,
             ]
           : []),
         'These licenses apply to separate components; no component is relicensed.',
@@ -297,7 +297,7 @@ export function stageDiagramNativePackage(
         ? [
             `The bundled ${info.bundled.label} code is licensed under ${info.bundled.license}.`,
             `LICENSES/${info.bundled.name}-NOTICE.txt records the pinned revision, the local patch, and how to obtain the corresponding source.`,
-            `See ${expatNotice} for the Expat library linked into the Android Graphviz binary.`,
+            `See ${expatNotice} for the Expat library linked into the Android and Windows binaries.`,
           ]
         : []),
       '',

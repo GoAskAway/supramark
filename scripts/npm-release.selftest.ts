@@ -296,7 +296,7 @@ try {
         assert.match(rootLicense, /React Native wrapper code: MPL-2\.0/);
         assert.match(rootLicense, /native library: Apache-2\.0/);
         assert.match(rootLicense, /Bundled Graphviz library: EPL-2\.0/);
-        assert.match(rootLicense, /Bundled Android Expat library: MIT/);
+        assert.match(rootLicense, /Bundled Android and Windows Expat library: MIT/);
         assert.deepEqual(
           readFileSync(path.join(stage, 'LICENSES/expat-MIT.txt')),
           readFileSync(path.join(repo, 'crates/graphviz-anywhere/LICENSES/expat-MIT.txt'))

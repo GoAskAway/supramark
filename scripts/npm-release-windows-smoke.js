@@ -25,12 +25,35 @@ async function checkNativeModules() {
     if (!svg?.includes('<svg')) throw new Error(name + ' did not return native SVG');
   }
 
+  const classDiagram = await renderViaNative(
+    'plantuml',
+    '@startuml\nleft to right direction\nclass Client\nclass Service\n' +
+      'Client --> Service : SmokeRelationshipExpectedBetweenClasses\n@enduml'
+  );
+  if (!classDiagram?.includes('<svg')) throw new Error('PlantUML class diagram did not return SVG');
+  const labels = Object.fromEntries(Array.from(
+    classDiagram.matchAll(/<text\b([^>]*)>(Client|Service|SmokeRelationshipExpectedBetweenClasses)<\/text>/g),
+    ([, attributes, label]) => {
+      const left = Number(attributes.match(/\bx="([^"]+)"/)?.[1]);
+      const width = Number(attributes.match(/\btextLength="([^"]+)"/)?.[1]);
+      return [label, { left, right: left + width }];
+    }
+  ));
+  const relation = labels.SmokeRelationshipExpectedBetweenClasses;
+  if (!(labels.Client?.right < relation?.left && relation?.right < labels.Service?.left)) {
+    throw new Error('PlantUML relationship text overlaps a class label');
+  }
+
   const result = await createReactNativeDiagramEngine().render({
     engine: 'dot',
-    code: 'digraph { a -> b }',
+    code: 'digraph { a [shape=plain label=<<TABLE BORDER="0" CELLBORDER="1">' +
+      '<TR><TD BGCOLOR="tomato">SmokeTable</TD></TR></TABLE>>] }',
   });
   if (!result.success || result.format !== 'svg' || !result.payload.includes('<svg'))
     throw new Error('Graphviz did not return SVG: ' + result.payload);
+  if (!result.payload.includes('>SmokeTable</text>') || !/fill="(?:tomato|#ff6347)"/i.test(result.payload)) {
+    throw new Error('Graphviz did not render the HTML table cell and its background');
+  }
 }
 
 function Smoke() {

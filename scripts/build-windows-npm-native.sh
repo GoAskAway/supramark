@@ -13,7 +13,10 @@ output="${1:-$repo/target/npm-windows-native/$arch}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 
-for crate in graphviz-anywhere supramark-markdown d2-little mermaid-little plantuml-little; do
+INSTALL_DIR="$output/graphviz-anywhere" \
+  bash "$repo/crates/graphviz-anywhere/scripts/build-windows.sh" --arch "$build_arch" --with-expat
+
+for crate in supramark-markdown d2-little mermaid-little plantuml-little; do
   # PlantUML reuses the merged Graphviz static archive. The Graphviz RN module
   # independently links the DLL import library from the same build.
   GRAPHVIZ_ANYWHERE_DIR="$output/graphviz-anywhere" \
