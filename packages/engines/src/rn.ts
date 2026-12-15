@@ -55,7 +55,7 @@ export function createReactNativeDiagramEngine(
     },
     vegaLite: {
       render: options.vegaLite?.render,
-      loadRender: options.vegaLite?.loadRender ?? loadVegaLiteSvgRender,
+      loadRender: options.vegaLite?.loadRender ?? loadReactNativeVegaLite,
     },
   });
 
@@ -108,6 +108,16 @@ export function createReactNativeDiagramEngine(
       return inner.render(params);
     },
   };
+}
+
+async function loadReactNativeVegaLite() {
+  // Vega-Lite reads this global during module evaluation. Older Hermes versions
+  // lack it, so install it only when the default RN Vega loader is requested.
+  if (typeof globalThis.structuredClone !== 'function') {
+    const { default: clone } = await import('@ungap/structured-clone' as string);
+    globalThis.structuredClone ??= clone;
+  }
+  return loadVegaLiteSvgRender();
 }
 
 function createReactNativeGraphvizAdapterLoader(): () => Promise<GraphvizRenderAdapter> {

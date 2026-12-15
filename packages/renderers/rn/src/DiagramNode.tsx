@@ -145,6 +145,9 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`SVG normalization failed: ${message}`);
       }
+      if (!normalized.trim()) {
+        throw new Error(`Empty SVG from ${normalizedEngine}`);
+      }
       return { svg: normalized };
     };
 
@@ -285,6 +288,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       >
         <SvgXmlDecoded
           xml={scalableSvg}
+          onError={cause => setError(`SVG parsing failed: ${cause.message}`)}
           width="100%"
           height="100%"
           preserveAspectRatio="xMidYMid meet"

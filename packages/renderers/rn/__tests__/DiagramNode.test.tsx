@@ -324,6 +324,27 @@ describe('DiagramNode streaming defer/render', () => {
     await unmount(secondRenderer);
   });
 
+  test('rejects an empty SVG before caching it or waiting indefinitely', async () => {
+    const node = createDiagramNode(true, 'dot');
+    const renderer = await renderWithState(node, 'complete', enabledCacheConfig);
+    await resolveEngine({ ...successfulResult(), payload: '<!-- no diagram -->' });
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    await unmount(renderer);
+
+    const retry = await renderWithState(node, 'complete', enabledCacheConfig);
+    expect(engineState.renderCalls).toBe(2);
+    await unmount(retry);
+  });
+
+  test('shows SVG parser errors instead of leaving the diagram blank', async () => {
+    const renderer = await renderWithState(createDiagramNode(true, 'dot'), 'complete');
+    await resolveEngine({ ...successfulResult(), payload: '__parse_error__' });
+
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    expect(JSON.stringify(renderer.toJSON())).toContain('SVG parsing failed: bad xml');
+    await unmount(renderer);
+  });
+
   test('keeps normalization failures distinguishable from engine render failures', async () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
     await resolveEngine(normalizationFailureResult());
