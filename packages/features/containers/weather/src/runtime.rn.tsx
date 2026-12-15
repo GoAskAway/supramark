@@ -129,7 +129,7 @@ export function renderWeatherContainerRN({
   }
 
   // Missing required config
-  if (!location?.trim()) {
+  if (typeof location !== 'string' || !location.trim()) {
     return (
       <View key={key} style={localStyles.error}>
         <Text style={localStyles.errorTitle}>⚠️ Missing location config</Text>
