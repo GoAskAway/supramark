@@ -6,7 +6,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SvgXmlDecoded } from './svgAst';
+import { SvgAst } from 'react-native-svg';
+import { parseDecodedSvg } from './svgAst';
 import type { SupramarkDiagramNode, SupramarkDiagramConfig } from '@supramark/core';
 import { shouldDeferDiagramRender } from '@supramark/core';
 import { type DiagramRenderResult, type DiagramRenderService } from '@supramark/engines';
@@ -34,7 +35,47 @@ export interface DiagramNodeProps {
 const defaultDiagramEngine = createReactNativeDiagramEngine();
 
 interface CachedDiagramResult {
-  svg: string;
+  ast: ReturnType<typeof parseDecodedSvg>;
+  svgWidth: number;
+  svgHeight: number;
+  sourceLength: number;
+}
+
+function prepareDiagram(svg: string): CachedDiagramResult {
+  const viewBoxMatch = svg.match(/viewBox="([^"]+)"/);
+  const widthAttrMatch = svg.match(/<svg[^>]*\bwidth="([^"]+)"/);
+  const heightAttrMatch = svg.match(/<svg[^>]*\bheight="([^"]+)"/);
+
+  let svgWidth = 0;
+  let svgHeight = 0;
+
+  if (viewBoxMatch) {
+    const parts = viewBoxMatch[1].split(/[\s,]+/);
+    if (parts.length === 4) {
+      svgWidth = parseFloat(parts[2]);
+      svgHeight = parseFloat(parts[3]);
+    }
+  }
+
+  if (svgWidth <= 0 && widthAttrMatch) svgWidth = parseFloat(widthAttrMatch[1]);
+  if (svgHeight <= 0 && heightAttrMatch) svgHeight = parseFloat(heightAttrMatch[1]);
+
+  let scalableSvg = svg;
+  if (!viewBoxMatch && svgWidth > 0 && svgHeight > 0) {
+    scalableSvg = scalableSvg.replace(
+      /<svg([^>]*)>/,
+      `<svg$1 viewBox="0 0 ${svgWidth} ${svgHeight}">`
+    );
+  }
+
+  scalableSvg = stripRootSvgSize(scalableSvg);
+
+  try {
+    return { ast: parseDecodedSvg(scalableSvg), svgWidth, svgHeight, sourceLength: svg.length };
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`SVG parsing failed: ${message}`);
+  }
 }
 
 // Engine identities prevent an injected renderer from reading another engine's result.
@@ -80,7 +121,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   const diagramCache = getRendererCache<CachedDiagramResult>(
     `diagram:${normalizedEngine}`,
     cachePolicy,
-    value => value.svg.length
+    value => value.sourceLength
   );
   // Include every render-affecting input so cached SVG cannot cross option variants.
   const diagramCacheKey = useMemo(
@@ -88,8 +129,8 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       `${getDiagramEngineId(diagramEngine)}\u0000${normalizedEngine}\u0000${node.code}\u0000${stableSerialize(options)}`,
     [diagramEngine, node.code, normalizedEngine, options]
   );
-  const [svg, setSvg] = useState<string | null>(() =>
-    deferRender ? null : (diagramCache?.get(diagramCacheKey)?.svg ?? null)
+  const [diagram, setDiagram] = useState<CachedDiagramResult | null>(() =>
+    deferRender ? null : (diagramCache?.get(diagramCacheKey) ?? null)
   );
   const [error, setError] = useState<string | null>(null);
   // Width granted by the container, reported by the diagram box's own onLayout.
@@ -106,7 +147,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   useEffect(() => {
     if (deferRender) {
       setError(null);
-      setSvg(null);
+      setDiagram(null);
       return;
     }
 
@@ -114,14 +155,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     setError(null);
     const cached = diagramCache?.get(diagramCacheKey);
     if (cached) {
-      setSvg(cached.svg);
+      setDiagram(cached);
       return;
     }
 
-    setSvg(null);
+    setDiagram(null);
 
-    // Cache the normalized SVG rather than only the engine payload so remounts
-    // can restore the exact render input synchronously and skip normalization.
+    // Reject invalid XML inside the shared promise so no mount can restore a failed diagram.
     const renderDiagram = async (): Promise<CachedDiagramResult> => {
       const result: DiagramRenderResult = await diagramEngine.render({
         engine: normalizedEngine,
@@ -148,7 +188,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       if (!normalized.trim()) {
         throw new Error(`Empty SVG from ${normalizedEngine}`);
       }
-      return { svg: normalized };
+      return prepareDiagram(normalized);
     };
 
     const renderPromise = diagramCache
@@ -158,7 +198,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     renderPromise
       .then(result => {
         if (cancelled) return;
-        setSvg(result.svg);
+        setDiagram(result);
       })
       .catch(err => {
         if (cancelled) return;
@@ -191,7 +231,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     );
   }
 
-  if (!svg && !error) {
+  if (!diagram && !error) {
     return (
       <View style={styles.placeholder} testID="supramark-diagram-rendering">
         <ActivityIndicator size="small" />
@@ -208,24 +248,8 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     );
   }
 
-  if (svg) {
-    const viewBoxMatch = svg.match(/viewBox="([^"]+)"/);
-    const widthAttrMatch = svg.match(/<svg[^>]*\bwidth="([^"]+)"/);
-    const heightAttrMatch = svg.match(/<svg[^>]*\bheight="([^"]+)"/);
-
-    let svgWidth = 0;
-    let svgHeight = 0;
-
-    if (viewBoxMatch) {
-      const parts = viewBoxMatch[1].split(/[\s,]+/);
-      if (parts.length === 4) {
-        svgWidth = parseFloat(parts[2]);
-        svgHeight = parseFloat(parts[3]);
-      }
-    }
-
-    if (svgWidth <= 0 && widthAttrMatch) svgWidth = parseFloat(widthAttrMatch[1]);
-    if (svgHeight <= 0 && heightAttrMatch) svgHeight = parseFloat(heightAttrMatch[1]);
+  if (diagram) {
+    const { svgWidth, svgHeight, ast } = diagram;
 
     // Display size = the SVG's intrinsic width, capped by the host config and by
     // the height budget; the *container* may narrow it further through the
@@ -270,28 +294,15 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       measuredWidth > 0 ? Math.min(measuredWidth, declaredWidth) : declaredWidth;
     const boxHeight = aspectRatio === undefined ? FALLBACK_DIAGRAM_HEIGHT : grantedWidth / aspectRatio;
 
-    let scalableSvg = svg;
-    if (!viewBoxMatch && svgWidth > 0 && svgHeight > 0) {
-      scalableSvg = scalableSvg.replace(
-        /<svg([^>]*)>/,
-        `<svg$1 viewBox="0 0 ${svgWidth} ${svgHeight}">`
-      );
-    }
-
-    scalableSvg = stripRootSvgSize(scalableSvg);
-
     return (
       <View
         style={[styles.diagram, { width: declaredWidth, height: boxHeight }]}
         onLayout={handleLayout}
         testID="supramark-diagram-svg"
       >
-        <SvgXmlDecoded
-          xml={scalableSvg}
-          onError={cause => setError(`SVG parsing failed: ${cause.message}`)}
-          width="100%"
-          height="100%"
-          preserveAspectRatio="xMidYMid meet"
+        <SvgAst
+          ast={ast}
+          override={{ width: '100%', height: '100%', preserveAspectRatio: 'xMidYMid meet' }}
         />
       </View>
     );

@@ -345,6 +345,33 @@ describe('DiagramNode streaming defer/render', () => {
     await unmount(renderer);
   });
 
+  test('retries invalid XML on remount and caches only the successful retry', async () => {
+    const node = createDiagramNode(true, 'dot');
+    const mount = () => renderWithState(node, 'complete', enabledCacheConfig);
+    const first = await mount();
+    await resolveEngine({ ...successfulResult(), payload: '__parse_error__' });
+    expect(hasTestId(first, 'supramark-diagram-error')).toBe(true);
+    await unmount(first);
+
+    const retry = await mount();
+    expect(engineState.renderCalls).toBe(2);
+    await resolveEngine(successfulResult());
+    expect(retry.root.findAll(node => node.type === 'SvgAst')).toHaveLength(1);
+    await unmount(retry);
+
+    const restored = await mount();
+    expect(engineState.renderCalls).toBe(2);
+    expect(restored.root.findAll(node => node.type === 'SvgAst')).toHaveLength(1);
+    await unmount(restored);
+  });
+
+  test('reports a missing SVG root when the XML parser returns null', async () => {
+    const renderer = await renderWithState(createDiagramNode(true), 'complete');
+    await resolveEngine({ ...successfulResult(), payload: '__no_root__' });
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    await unmount(renderer);
+  });
+
   test('keeps normalization failures distinguishable from engine render failures', async () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
     await resolveEngine(normalizationFailureResult());
@@ -504,7 +531,7 @@ describe('DiagramNode streaming defer/render', () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
     await resolveEngine(wideResult());
 
-    // SvgXmlDecoded hands the width/height to `SvgAst` as the root <svg> override.
+    // The root <svg> scales to the measured diagram box.
     const svg = renderer.root.findAll(node => node.type === 'SvgAst')[0];
     expect(svg?.props.override).toMatchObject({ width: '100%', height: '100%' });
     await unmount(renderer);

@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
-import { SvgAst, parse, type SvgProps } from 'react-native-svg';
+import { parse } from 'react-native-svg';
 
 type XmlAST = Parameters<NonNullable<Parameters<typeof parse>[1]>>[0];
 
@@ -38,38 +37,9 @@ function decodeNode(node: XmlAST): XmlAST {
   };
 }
 
-export interface SvgXmlDecodedProps extends SvgProps {
-  /** SVG markup; `null` renders nothing, mirroring `SvgXml`. */
-  xml: string | null;
-  /** Called once when the document cannot be parsed; the diagram is dropped. */
-  onError?: (error: Error) => void;
-  /** Rendered instead of the diagram when parsing fails. */
-  fallback?: React.ReactNode;
-}
-
-/**
- * `SvgXml` with text references decoded, for the label text the engines
- * escape (`i&lt;n` must paint as `i<n`, not as the raw reference).
- *
- * Parse failures use the diagram's fallback, matching `SvgXml`'s error handling.
- */
-export function SvgXmlDecoded({ xml, onError, fallback, ...override }: SvgXmlDecodedProps) {
-  const { ast, error } = useMemo(() => {
-    if (xml === null) return { ast: null, error: null };
-    try {
-      return { ast: parse(xml, decodeNode), error: null };
-    } catch (cause) {
-      return {
-        ast: null,
-        error: cause instanceof Error ? cause : new Error(String(cause)),
-      };
-    }
-  }, [xml]);
-
-  useEffect(() => {
-    if (error) onError?.(error);
-  }, [error, onError]);
-
-  if (!ast) return <>{fallback ?? null}</>;
-  return <SvgAst ast={ast} override={override} />;
+/** Parse and decode once, before a diagram becomes eligible for caching. */
+export function parseDecodedSvg(xml: string) {
+  const ast = parse(xml, decodeNode);
+  if (!ast) throw new Error('Missing SVG root');
+  return ast;
 }
