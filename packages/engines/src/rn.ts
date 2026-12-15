@@ -114,7 +114,9 @@ async function loadReactNativeVegaLite() {
   // Vega-Lite reads this global during module evaluation. Older Hermes versions
   // lack it, so install it only when the default RN Vega loader is requested.
   if (typeof globalThis.structuredClone !== 'function') {
-    const { default: clone } = await import('@ungap/structured-clone' as string);
+    const { default: clone } = (await import('@ungap/structured-clone' as string)) as {
+      default: typeof globalThis.structuredClone;
+    };
     globalThis.structuredClone ??= clone;
   }
   return loadVegaLiteSvgRender();
