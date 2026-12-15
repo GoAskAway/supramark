@@ -1,4 +1,4 @@
-# @actrium/graphviz-anywhere-react-native
+# @goaskaway/graphviz-anywhere-rn
 
 <!-- TODO (follow-up PR): migrate to the shared C++ CGraphviz wrapper
      introduced in `packages/web/src-cpp/main.cpp`. Plan: expose the same
@@ -7,7 +7,11 @@
      core. Tracked alongside the rearch introduced in the
      `rearch/hpcc-js-aligned` branch. -->
 
-React Native bindings for Graphviz. Not yet published to npm.
+Install the Graphviz adapter directly in the React Native application for
+native autolinking. For a Supramark release candidate use
+`npm install @goaskaway/graphviz-anywhere-rn@rc` alongside the matching
+`@goaskaway/supramark-rn@rc`. Run `pod install` on Apple platforms and rebuild
+the application. The RN engine loads the adapter for DOT and Graphviz fences.
 
 ## Status
 
