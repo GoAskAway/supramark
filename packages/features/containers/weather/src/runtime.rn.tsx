@@ -10,7 +10,6 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { getMockWeather } from './mock-weather.js';
 import type { ContainerRNRenderArgs } from '@supramark/core';
-import type { WeatherData } from './feature.js';
 
 /**
  * condition index → RN emoji (platform-specific, not in shared layer)
@@ -107,15 +106,21 @@ export function renderWeatherContainerRN({
   node,
   key,
 }: ContainerRNRenderArgs) {
-  const data = (node?.data ?? {}) as unknown as WeatherData;
-  const { format, location, units = 'metric', parseError, rawConfig } = data;
-
-  // Show an error message when parsing failed
-  if (parseError) {
+  const data = node.data ?? {};
+  const format = typeof data.format === 'string' ? data.format : 'yaml';
+  const units = data.units === 'imperial' ? 'imperial' : 'metric';
+  const rawConfig = typeof data.rawConfig === 'string' ? data.rawConfig : undefined;
+  // The Markdown parser represents unquoted numeric postal codes as numbers.
+  const value = data.location;
+  const location = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? String(value)
+    : value;
+  const parseError = typeof data.parseError === 'string' ? data.parseError : undefined;
+  if (parseError || (location != null && typeof location !== 'string')) {
     return (
       <View key={key} style={localStyles.error}>
         <Text style={localStyles.errorTitle}>⚠️ Weather config error</Text>
-        <Text style={localStyles.errorText}>{parseError}</Text>
+        <Text style={localStyles.errorText}>{parseError || 'Invalid location'}</Text>
         {rawConfig && (
           <Text style={localStyles.errorCode}>{rawConfig}</Text>
         )}
@@ -124,7 +129,7 @@ export function renderWeatherContainerRN({
   }
 
   // Missing required config
-  if (!location) {
+  if (!location?.trim()) {
     return (
       <View key={key} style={localStyles.error}>
         <Text style={localStyles.errorTitle}>⚠️ Missing location config</Text>
@@ -140,7 +145,7 @@ export function renderWeatherContainerRN({
     <View key={key} style={localStyles.container}>
       <View style={localStyles.header}>
         <Text style={localStyles.location}>{location}</Text>
-        <Text style={localStyles.format}>Demo · {(format ?? 'yaml').toUpperCase()}</Text>
+        <Text style={localStyles.format}>Demo · {format.toUpperCase()}</Text>
       </View>
       <View style={localStyles.main}>
         <Text style={localStyles.icon}>{RN_CONDITIONS[weather.conditionIndex]}</Text>

@@ -193,9 +193,22 @@ describe('default RN cards from parser output', () => {
     ['video', '{"src":"https://example.org/movie.mp4"}', '▶'],
     ['weather yaml', 'location: Paris', 'Paris'],
     ['vison', '{"type":"text","props":{"text":"Hello Vison"}}', 'Hello Vison'],
+    [
+      'vison',
+      JSON.stringify({
+        type: 'container',
+        children: [
+          { type: 'image', props: { src: 'https://example.org/image.png' } },
+          { type: 'divider' },
+          { type: 'markdown', props: { content: '**Hello**' } },
+          { type: 'container', children: [{ type: 'text', props: { text: 'Nested label' } }] },
+        ],
+      }),
+      'Nested label',
+    ],
     ['map', 'center: [10, 20]\nmarker:\n  lat: 35.55\n  lng: -117.22', '35.55, -117.22'],
   ]) {
-    it(`renders ${name} without host registration`, async () => {
+    it(`renders ${name} with ${expected} without host registration`, async () => {
       const ast = realParser.parse(`:::${name}\n${body}\n:::`) as SupramarkRootNode;
       const renderer = await renderAst(ast);
       if (name === 'vison') {
@@ -204,6 +217,33 @@ describe('default RN cards from parser output', () => {
         });
       }
       expect(textContents(renderer.root).join('')).toContain(expected);
+      await act(async () => renderer.unmount());
+    });
+  }
+});
+
+describe('card failures stay inside the card', () => {
+  for (const [name, body, expected] of [
+    ['weather yaml', 'location: 10001', '10001'],
+    ['weather yaml', 'location: 0', 'Demo'],
+    ['weather json', '{"location":{"city":"Paris"}}', 'Weather config error'],
+    ['vison', '{"type":"container","children":[null]}', 'Vison parse error'],
+    ['vison', '{"type":"text","props":{"text":{}}}', 'Vison parse error'],
+    [
+      'vison',
+      '{"type":"container","children":[{"type":"text","props":{"text":[]}}]}',
+      'Vison parse error',
+    ],
+  ]) {
+    it(`preserves both paragraphs around ${name} with ${body}`, async () => {
+      const ast = realParser.parse(
+        `Before card\n\n:::${name}\n${body}\n:::\n\nAfter card`
+      ) as SupramarkRootNode;
+      const renderer = await renderAst(ast);
+      const text = textContents(renderer.root).join(' ');
+      expect(text).toContain('Before card');
+      expect(text).toContain(expected);
+      expect(text).toContain('After card');
       await act(async () => renderer.unmount());
     });
   }

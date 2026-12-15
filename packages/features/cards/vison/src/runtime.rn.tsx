@@ -9,7 +9,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { SupramarkContainerNode } from '@supramark/core';
-import type { VisonContainerData, VisonSpec } from './feature.js';
+import type { VisonSpec } from './feature.js';
 
 // Loose typing for the RN renderer args — the core ContainerRendererRN
 // signature lives in @supramark/rn but we don't want a hard dep here.
@@ -43,19 +43,48 @@ async function loadRenderer(): Promise<VisonRNRendererComponent> {
   return rendererPromise;
 }
 
-export function renderVisonContainerRN({ node, key }: RNContainerArgs) {
-  const data = (node?.data ?? {}) as VisonContainerData;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  if (data.parseError || !data.spec) {
+// The parser guarantees a JSON object, but nested nodes and props are unchecked.
+function isRenderableSpec(value: unknown): value is VisonSpec {
+  if (!isRecord(value)) return false;
+  const { type, props, style, children } = value;
+  if (props !== undefined && !isRecord(props)) return false;
+  if (style !== undefined && !isRecord(style)) return false;
+  if (children !== undefined && (!Array.isArray(children) || !children.every(isRenderableSpec))) {
+    return false;
+  }
+  switch (type) {
+    case 'container':
+    case 'divider':
+      return true;
+    case 'text':
+      return typeof props?.text === 'string' || typeof props?.text === 'number';
+    case 'image':
+      return typeof props?.src === 'string';
+    case 'markdown':
+      return typeof props?.content === 'string';
+    default:
+      return false;
+  }
+}
+
+export function renderVisonContainerRN({ node, key }: RNContainerArgs) {
+  const { spec, parseError, source } = node.data ?? {};
+  if (parseError || !isRenderableSpec(spec)) {
     return (
       <View key={key} style={styles.errorBox}>
-        <Text style={styles.errorTitle}>Vison parse error: {data.parseError ?? 'no spec'}</Text>
-        <Text style={styles.errorBody}>{data.source}</Text>
+        <Text style={styles.errorTitle}>
+          Vison parse error: {typeof parseError === 'string' ? parseError : 'invalid spec'}
+        </Text>
+        {typeof source === 'string' && <Text style={styles.errorBody}>{source}</Text>}
       </View>
     );
   }
 
-  return <VisonAsync key={key} spec={data.spec} />;
+  return <VisonAsync key={key} spec={spec} />;
 }
 
 const VisonAsync: React.FC<{ spec: VisonSpec }> = ({ spec }) => {
