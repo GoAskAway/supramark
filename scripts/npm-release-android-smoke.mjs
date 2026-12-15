@@ -19,6 +19,12 @@ function build(tarballDirectory, fixture) {
     '@goaskaway/supramark-markdown-native-rn',
     '@goaskaway/supramark-markdown-web',
     '@goaskaway/supramark-core',
+    '@goaskaway/supramark-rn',
+    '@goaskaway/supramark-rn-selection',
+    '@goaskaway/supramark-feature-video',
+    '@goaskaway/supramark-feature-weather',
+    '@goaskaway/supramark-feature-card-vison',
+    '@goaskaway/vison-rn',
     '@goaskaway/supramark-engines',
     '@goaskaway/graphviz-anywhere-rn',
     '@goaskaway/graphviz-anywhere-web',
@@ -56,6 +62,7 @@ function build(tarballDirectory, fixture) {
   app.dependencies = {
     react: app.dependencies.react,
     'react-native': reactNativeVersion,
+    'react-native-svg': '15.15.3',
     ...dependencies,
   };
   writeFileSync(packageJson, JSON.stringify(app, null, 2));
@@ -76,7 +83,8 @@ function build(tarballDirectory, fixture) {
   writeFileSync(
     path.join(fixture, 'index.js'),
     `import React, { useEffect, useState } from 'react';
-import { AppRegistry, Text } from 'react-native';
+import { AppRegistry, Text, View } from 'react-native';
+import { Supramark } from '@goaskaway/supramark-rn';
 import { name } from './app.json';
 import { parseJsonNative } from '@goaskaway/supramark-markdown-native-rn';
 import { renderDot } from '@goaskaway/graphviz-anywhere-rn';
@@ -113,7 +121,15 @@ function App() {
       .then(() => setStatus('${passed}'))
       .catch(error => setStatus('${failed}: ' + error.message));
   }, []);
-  return React.createElement(Text, { accessible: true, style: { padding: 32 } }, status);
+  const markdown = [
+    ':::vison', '{"type":"text","props":{"text":"VisonReady"}}', ':::', '',
+    ':::weather yaml', 'location: WeatherReady', ':::', '',
+    ':::video', '{"src":"https://example.org/movie.mp4","title":"VideoReady"}', ':::',
+  ].join('\\n');
+  return React.createElement(View, { style: { paddingTop: 32 } },
+    React.createElement(Text, { accessible: true }, status),
+    React.createElement(Supramark, { markdown })
+  );
 }
 
 AppRegistry.registerComponent(name, () => App);
@@ -183,9 +199,10 @@ async function smoke(fixture) {
     }
     const error = screen.match(new RegExp(`text="(${failed}[^"]*)"`));
     if (error) throw new Error(error[1]);
-    if (screen.includes(passed)) {
+    const visible = [passed, 'VisonReady', 'WeatherReady', 'Play video: VideoReady'];
+    if (visible.every(label => screen.includes(label))) {
       console.log(
-        'Android rendered all three diagrams and preserved the PlantUML relationship label'
+        'Android verified native diagram SVG and displayed Vison, weather and video cards'
       );
       return;
     }

@@ -106,7 +106,7 @@ const localStyles = StyleSheet.create({
 export function renderWeatherContainerRN({
   node,
   key,
-}: ContainerRNRenderArgs): React.ReactNode {
+}: ContainerRNRenderArgs) {
   const data = (node?.data ?? {}) as unknown as WeatherData;
   const { format, location, units = 'metric', parseError, rawConfig } = data;
 
@@ -140,7 +140,7 @@ export function renderWeatherContainerRN({
     <View key={key} style={localStyles.container}>
       <View style={localStyles.header}>
         <Text style={localStyles.location}>{location}</Text>
-        <Text style={localStyles.format}>{format.toUpperCase()}</Text>
+        <Text style={localStyles.format}>Demo · {(format ?? 'yaml').toUpperCase()}</Text>
       </View>
       <View style={localStyles.main}>
         <Text style={localStyles.icon}>{RN_CONDITIONS[weather.conditionIndex]}</Text>

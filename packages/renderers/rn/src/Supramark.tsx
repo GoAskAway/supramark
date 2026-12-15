@@ -1,3 +1,6 @@
+import { renderVideoContainerRN } from '@supramark/feature-video';
+import { renderWeatherContainerRN } from '@supramark/feature-weather';
+import { renderVisonContainerRN } from '@supramark/feature-card-vison/runtime.rn';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Text,
@@ -602,13 +605,15 @@ export const Supramark: React.FC<SupramarkProps> = ({
     documentCacheKey,
   ]);
 
-  const mergedContainerRenderers = useMemo(() => {
-    // FeatureConfig only describes enabled state and options; it no longer
-    // carries a renderer definition. Container renderers must be injected
-    // explicitly by the host to avoid implicit runtime coupling to a
-    // feature package's implementation.
-    return containerRenderers ?? {};
-  }, [containerRenderers]);
+  const mergedContainerRenderers = useMemo<Record<string, ContainerRendererRN>>(
+    () => ({
+      video: renderVideoContainerRN,
+      weather: renderWeatherContainerRN,
+      vison: renderVisonContainerRN,
+      ...containerRenderers,
+    }),
+    [containerRenderers]
+  );
 
   // One linearize pass yields the unit stream plus the per-block bindings the
   // rendered tree looks up by AST node identity. Built from the same document
@@ -2308,6 +2313,12 @@ function renderDisabledMathBlock(
   );
 }
 
+function isMapMarker(value: unknown): value is { lat: number; lng: number } {
+  return typeof value === 'object' && value !== null &&
+    'lat' in value && Number.isFinite(value.lat) &&
+    'lng' in value && Number.isFinite(value.lng);
+}
+
 function renderMapNodeFromContainer(
   container: SupramarkContainerNode,
   key: number,
@@ -2318,7 +2329,7 @@ function renderMapNodeFromContainer(
   const data = container.data || {};
   const center = (data.center as [number, number]) || [0, 0];
   const zoom = (data.zoom as number) || 12;
-  const marker = data.marker as { lat: number; lng: number } | undefined;
+  const markers = Array.isArray(data.markers) ? data.markers.filter(isMapMarker) : [];
 
   // Try using the real react-native-maps
   try {
@@ -2346,8 +2357,6 @@ function renderMapNodeFromContainer(
       latitudeDelta,
       longitudeDelta,
     };
-
-    const hasMarker = marker && typeof marker.lat === 'number' && typeof marker.lng === 'number';
 
     return (
       <View key={key} style={styles.mapCard}>
@@ -2377,8 +2386,9 @@ function renderMapNodeFromContainer(
             />
 
             {/* Extra marker */}
-            {hasMarker && (
+            {markers.map((marker, index) => (
               <Marker
+                key={index}
                 coordinate={{
                   latitude: marker.lat,
                   longitude: marker.lng,
@@ -2387,7 +2397,7 @@ function renderMapNodeFromContainer(
                 description={`Location: ${marker.lat}, ${marker.lng}`}
                 pinColor="blue"
               />
-            )}
+            ))}
           </MapView>
         </View>
 
@@ -2396,11 +2406,11 @@ function renderMapNodeFromContainer(
             📍 Center: {latitude.toFixed(4)}, {longitude.toFixed(4)}
           </Text>
           <Text style={styles.mapCardInfo}>🔍 Zoom level: {zoom}</Text>
-          {hasMarker && (
-            <Text style={styles.mapCardInfo}>
+          {markers.map((marker, index) => (
+            <Text key={index} style={styles.mapCardInfo}>
               Marker: {marker.lat}, {marker.lng}
             </Text>
-          )}
+          ))}
           <Text style={[styles.mapCardInfo, { color: '#28a745', fontWeight: '500' }]}>
             ✅ Real map enabled
           </Text>
@@ -2411,8 +2421,6 @@ function renderMapNodeFromContainer(
     // If react-native-maps is unavailable, show a smart placeholder card
     const { width } = Dimensions.get('window');
     const centerText = center ? `${center[0]}, ${center[1]}` : 'Unspecified';
-    const hasMarkerFallback =
-      marker && typeof marker.lat === 'number' && typeof marker.lng === 'number';
 
     return (
       <View key={key} style={styles.mapCard}>
@@ -2449,7 +2457,7 @@ function renderMapNodeFromContainer(
             </View>
 
             {/* Extra marker */}
-            {hasMarkerFallback && (
+            {markers.length > 0 && (
               <View
                 style={[
                   styles.mapMarker,
@@ -2473,11 +2481,11 @@ function renderMapNodeFromContainer(
         <View style={styles.mapCardContent}>
           <Text style={styles.mapCardInfo}>📍 Center: {centerText}</Text>
           <Text style={styles.mapCardInfo}>🔍 Zoom level: {zoom}</Text>
-          {hasMarkerFallback && (
-            <Text style={styles.mapCardInfo}>
+          {markers.map((marker, index) => (
+            <Text key={index} style={styles.mapCardInfo}>
               Marker: {marker.lat}, {marker.lng}
             </Text>
-          )}
+          ))}
           <Text style={[styles.mapCardInfo, { color: '#ffc107', fontStyle: 'italic' }]}>
             ⚠️ Install react-native-maps to enable the real map
           </Text>

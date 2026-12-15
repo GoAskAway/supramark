@@ -43,7 +43,7 @@ async function loadRenderer(): Promise<VisonRNRendererComponent> {
   return rendererPromise;
 }
 
-export function renderVisonContainerRN({ node, key }: RNContainerArgs): React.ReactNode {
+export function renderVisonContainerRN({ node, key }: RNContainerArgs) {
   const data = (node?.data ?? {}) as VisonContainerData;
 
   if (data.parseError || !data.spec) {

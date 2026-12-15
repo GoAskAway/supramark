@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import React from 'react';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import type { SupramarkNode, SupramarkRootNode } from '@supramark/core';
 
 import './support/mock-react-native';
 import './support/mock-renderer';
+
+mock.module('react-native-markdown-display', () => ({ default: 'Markdown' }));
 
 // Drive the renderer with the REAL Rust parser's output — see issue #125:
 // every other RN test hand-builds its AST, so parser/renderer shape mismatches
@@ -184,4 +186,25 @@ describe('parse-smoke: real parser output drives the renderer (issue #125)', () 
     // must be present (the thematic_break), proving it didn't fall through to null.
     expect(renderer.root.findAllByType('View').length).toBeGreaterThanOrEqual(1);
   });
+});
+
+describe('default RN cards from parser output', () => {
+  for (const [name, body, expected] of [
+    ['video', '{"src":"https://example.org/movie.mp4"}', '▶'],
+    ['weather yaml', 'location: Paris', 'Paris'],
+    ['vison', '{"type":"text","props":{"text":"Hello Vison"}}', 'Hello Vison'],
+    ['map', 'center: [10, 20]\nmarker:\n  lat: 35.55\n  lng: -117.22', '35.55, -117.22'],
+  ]) {
+    it(`renders ${name} without host registration`, async () => {
+      const ast = realParser.parse(`:::${name}\n${body}\n:::`) as SupramarkRootNode;
+      const renderer = await renderAst(ast);
+      if (name === 'vison') {
+        await act(async () => {
+          await import('@actrium/vison-rn');
+        });
+      }
+      expect(textContents(renderer.root).join('')).toContain(expected);
+      await act(async () => renderer.unmount());
+    });
+  }
 });

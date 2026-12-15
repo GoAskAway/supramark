@@ -65,6 +65,7 @@
         "packages/features/main/code-highlight-preset-full/src/index.ts"
       ],
       "@supramark/feature-admonition": ["packages/features/containers/admonition/src/index.ts"],
+      "@supramark/feature-card-vison/runtime.rn": ["packages/features/cards/vison/src/runtime.rn.tsx"],
       "@supramark/feature-weather": ["packages/features/containers/weather/src/index.ts"],
       "@supramark/feature-html-page": ["packages/features/containers/html-page/src/index.ts"],
       "@supramark/feature-map": ["packages/features/containers/map/src/index.ts"],

@@ -87,6 +87,8 @@ function iosFrameworkFiles(info: readonly string[]): string[] {
     ]),
   ];
 }
+const visonRenderer = 'crates/vison/vison-renderers/rn';
+const visonCard = 'packages/features/cards/vison';
 const packagePaths = [
   'crates/supramark-markdown/packages/web',
   'crates/graphviz-anywhere/packages/web',
@@ -99,6 +101,10 @@ const packagePaths = [
   selectionPackage,
   'crates/supramark-markdown/packages/react-native',
   ...diagramNativePackages.keys(),
+  visonRenderer,
+  visonCard,
+  'packages/features/containers/video',
+  'packages/features/containers/weather',
   'packages/renderers/rn',
 ];
 
@@ -180,6 +186,27 @@ function createPublishManifest(pkg: (typeof packages)[number]): Manifest {
     },
     publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' },
   };
+  if (pkg.directory === visonCard) {
+    // Only the RN runtime is in this release. Keep the workspace Web peer out of npm.
+    manifest.peerDependencies = { ...manifest.peerDependencies };
+    manifest.peerDependenciesMeta = { ...manifest.peerDependenciesMeta };
+    manifest.exports = { ...manifest.exports };
+    delete manifest.peerDependencies['@actrium/vison-web'];
+    delete manifest.peerDependenciesMeta['@actrium/vison-web'];
+    delete manifest.exports['./runtime.web'];
+    manifest.dependencies = { ...manifest.dependencies, '@actrium/vison-rn': 'workspace:*' };
+    delete manifest.peerDependencies['@actrium/vison-rn'];
+    delete manifest.peerDependenciesMeta['@actrium/vison-rn'];
+  }
+  if (pkg.directory === visonRenderer) {
+    // The renderer imports Markdown statically, even for a text-only Vison card.
+    const markdown = pkg.manifest.devDependencies?.['react-native-markdown-display'];
+    if (!markdown) throw new Error('Vison RN requires react-native-markdown-display');
+    manifest.dependencies = { ...manifest.dependencies, 'react-native-markdown-display': markdown };
+    manifest.peerDependencies = { ...manifest.peerDependencies };
+    delete manifest.peerDependencies['react-native-markdown-display'];
+    delete manifest.peerDependenciesMeta;
+  }
   delete manifest.scripts;
   delete manifest.devDependencies;
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'] as const) {
@@ -320,6 +347,21 @@ function pack(output: string): void {
         if (/\.podspec$|^README|^LICEN[CS]E/i.test(entry)) {
           cpSync(path.join(source, entry), path.join(stage, entry), { recursive: true });
         }
+      }
+      if (pkg.directory === visonRenderer) {
+        // The upstream entry imports two files outside src. Preserve the relative
+        // layout inside the published package and include the original MIT notice.
+        const sourceRoot = path.join(stage, 'src');
+        cpSync(path.join(source, 'VisonRNRenderer.tsx'), path.join(sourceRoot, 'rn/VisonRNRenderer.tsx'));
+        cpSync(path.join(source, '../shared/types.ts'), path.join(sourceRoot, 'shared/types.ts'));
+        cpSync(path.join(repo, 'crates/vison/LICENSE'), path.join(stage, 'LICENSE'));
+        writeFileSync(path.join(sourceRoot, 'index.ts'), [
+          "export { VisonRNRenderer } from './rn/VisonRNRenderer';",
+          "export type { VisonComponent, ComponentType } from './shared/types';",
+        ].join('\n') + '\n');
+      }
+      if (pkg.directory === visonCard) {
+        rmSync(path.join(stage, 'src/runtime.web.tsx'));
       }
       if (!existsSync(path.join(stage, 'LICENSE')))
         cpSync(path.join(repo, 'LICENSE'), path.join(stage, 'LICENSE'));
@@ -469,6 +511,7 @@ function verify(output: string): void {
       '@react-native-community/cli-platform-ios': '20.0.2',
       '@react-native-community/cli-platform-android': '20.0.2',
       react: '19.1.0',
+      'react-test-renderer': '19.1.0',
       'react-native': '0.81.5',
       'react-native-svg': '15.15.3',
     };
@@ -707,6 +750,12 @@ test('published adapters register with the renderer engine', async () => {
 `
     );
     execFileSync('bun', ['test', 'native-registry.test.js'], { cwd: fixture, stdio: 'inherit' });
+    cpSync(
+      path.join(repo, 'packages/renderers/rn/__tests__/support/mock-react-native.ts'),
+      path.join(fixture, 'mock-react-native.ts')
+    );
+    cpSync(path.join(repo, 'scripts/npm-release-consumer.mjs'), path.join(fixture, 'consumer.test.js'));
+    execFileSync('bun', ['test', 'consumer.test.js'], { cwd: fixture, stdio: 'inherit' });
     console.log('Installed tarballs and verified the React Native Markdown and diagram bundle');
   } finally {
     rmSync(fixture, { recursive: true, force: true });

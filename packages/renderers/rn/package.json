@@ -36,6 +36,9 @@
   "dependencies": {
     "@supramark/core": "workspace:*",
     "@supramark/engines": "workspace:*",
+    "@supramark/feature-card-vison": "workspace:*",
+    "@supramark/feature-video": "workspace:*",
+    "@supramark/feature-weather": "workspace:*",
     "@supramark/rn-selection": "workspace:*"
   },
   "devDependencies": {
