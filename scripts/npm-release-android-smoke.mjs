@@ -84,15 +84,17 @@ function build(tarballDirectory, fixture) {
     path.join(fixture, 'index.js'),
     `import React, { useEffect, useState } from 'react';
 import { AppRegistry, Text, View } from 'react-native';
+// Metro can defer named imports until the parent effect, after Supramark parses.
+import '@goaskaway/supramark-markdown-native-rn';
+import { parse } from '@goaskaway/supramark-core/rn';
 import { Supramark } from '@goaskaway/supramark-rn';
 import { name } from './app.json';
-import { parseJsonNative } from '@goaskaway/supramark-markdown-native-rn';
 import { renderDot } from '@goaskaway/graphviz-anywhere-rn';
 import { renderViaNative } from '@goaskaway/supramark-engines/rn';
 ${adapters.map(engine => `import '@goaskaway/supramark-${engine}-native-rn';`).join('\n')}
 
 async function verifyNativePackages() {
-  const ast = JSON.parse(await parseJsonNative('# Android smoke test'));
+  const ast = await parse('# Android smoke test');
   if (ast.children[0]?.type !== 'heading') {
     throw new Error('Unexpected native Markdown output');
   }
@@ -128,7 +130,11 @@ function App() {
   ].join('\\n');
   return React.createElement(View, { style: { paddingTop: 32 } },
     React.createElement(Text, { accessible: true }, status),
-    React.createElement(Supramark, { markdown })
+    React.createElement(Supramark, {
+      markdown,
+      errorFallback: error => React.createElement(Text, { accessible: true },
+        '${failed}: ' + error.type + ': ' + error.message)
+    })
   );
 }
 
@@ -188,19 +194,24 @@ async function smoke(fixture) {
   assert.match(start, /Status: ok/);
 
   const deadline = Date.now() + 120000;
+  const expected = [passed, 'VisonReady', 'WeatherReady', 'Play video: VideoReady'];
+  let missing = expected;
+  let lastDumpError;
   while (Date.now() < deadline) {
     let screen;
     try {
       adb('shell', 'uiautomator', 'dump', dump);
       screen = adb('exec-out', 'cat', dump);
-    } catch {
+      lastDumpError = undefined;
+    } catch (cause) {
+      lastDumpError = cause;
       await setTimeout(1000);
       continue;
     }
     const error = screen.match(new RegExp(`text="(${failed}[^"]*)"`));
     if (error) throw new Error(error[1]);
-    const visible = [passed, 'VisonReady', 'WeatherReady', 'Play video: VideoReady'];
-    if (visible.every(label => screen.includes(label))) {
+    missing = expected.filter(label => !screen.includes(label));
+    if (missing.length === 0) {
       console.log(
         'Android verified native diagram SVG and displayed Vison, weather and video cards'
       );
@@ -209,7 +220,9 @@ async function smoke(fixture) {
     await setTimeout(1000);
   }
   console.error(adb('logcat', '-d', '-t', '200', 'AndroidRuntime:E', 'ReactNativeJS:V', '*:S'));
-  throw new Error('The Android release smoke test did not finish');
+  throw new Error('Android smoke test timed out. Missing labels: ' + missing.join(', '), {
+    cause: lastDumpError,
+  });
 }
 
 const [command, first, second] = process.argv.slice(2);
