@@ -41,5 +41,6 @@ function decodeNode(node: XmlAST): XmlAST {
 export function parseDecodedSvg(xml: string) {
   const ast = parse(xml, decodeNode);
   if (!ast) throw new Error('Missing SVG root');
+  if (ast.tag !== 'svg') throw new Error(`Expected <svg> root, got <${ast.tag}>`);
   return ast;
 }

@@ -63,8 +63,8 @@ function prepareDiagram(svg: string): CachedDiagramResult {
   let scalableSvg = svg;
   if (!viewBoxMatch && svgWidth > 0 && svgHeight > 0) {
     scalableSvg = scalableSvg.replace(
-      /<svg([^>]*)>/,
-      `<svg$1 viewBox="0 0 ${svgWidth} ${svgHeight}">`
+      /<svg\b/,
+      `<svg viewBox="0 0 ${svgWidth} ${svgHeight}"`
     );
   }
 
