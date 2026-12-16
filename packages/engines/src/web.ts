@@ -1,7 +1,8 @@
 import { createDiagramEngine } from './engine';
 import { GRAPHVIZ_LAYOUT_ENGINES, pickGraphvizDiagramOptions } from './graphviz';
 import { installHostMetricsBridge } from './host-bridge.js';
-import { loadEchartsSvgRender, loadVegaLiteSvgRender } from './js-chart-loaders';
+import { loadEchartsSvgRender } from './echarts/loader.web';
+import { loadVegaLiteSvgRender } from './vega-lite/loader';
 import type {
   DiagramEngineOptions,
   DiagramRenderFn,

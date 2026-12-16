@@ -164,6 +164,28 @@ jobs:
             bun scripts/crate-release.ts check
           fi
 
+  # RN 0.79.6 includes the Hermes VM CLI on macOS. Build for Android with
+  # its own Metro installation so the workspace cannot change tslib resolution.
+  echarts-hermes:
+    name: ECharts on Android Metro and Hermes (RN 0.79.6)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+      - name: Render the issue 316 line chart
+        run: |
+          fixture="$(mktemp -d)"
+          cp -R scripts/echarts-hermes/. "$fixture/"
+          cp -R packages/engines/src "$fixture/src"
+          cd "$fixture"
+          bun install --ignore-scripts
+          node check.cjs
+
   # Code quality checks and tests
   test:
     name: Test & Build

@@ -62,7 +62,7 @@ if (leaks.length > 0) {
   console.error('Some dynamic import specifier has degraded into a variable, so Vite/Rollup');
   console.error('could not statically analyze it; the build output kept the bare specifier,');
   console.error('and the browser will throw Failed to resolve module specifier.');
-  console.error('Check the import(...) usage in packages/engines/src/js-chart-loaders.ts and web.ts:');
+  console.error('Check the import(...) usage in packages/engines/src/{echarts/loader.web,vega-lite/loader,web}.ts:');
   console.error('  the specifier must be a string literal (an `as string` assertion is fine),');
   console.error('  never extract it into a variable.');
   console.error('See the source contract test: packages/engines/__tests__/dynamic-import-contract.test.ts.');
