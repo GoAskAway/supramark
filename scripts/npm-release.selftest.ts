@@ -45,13 +45,16 @@ function test(name: string, body: () => void): void {
 }
 
 try {
-  test('release plan maps all 14 package names and candidate versions', () => {
+  test('release plan maps all 18 package names and candidate versions', () => {
     const output = execFileSync('bun', [path.join(repo, 'scripts/npm-release.ts'), 'plan'], {
       encoding: 'utf8',
       env: { ...process.env, SUPRAMARK_NPM_RC: '99' },
     });
     const lines = output.trim().split('\n');
-    assert.equal(lines.length, 14);
+    assert.equal(lines.length, 18);
+    for (const name of ['vison-rn', 'supramark-feature-card-vison', 'supramark-feature-video', 'supramark-feature-weather']) {
+      assert.ok(lines.some(line => line.startsWith(`@goaskaway/${name}@`)), name);
+    }
     for (const line of lines)
       assert.match(line, /^@goaskaway\/[^@]+@[^@]+-rc\.99$|^@goaskaway\/[^@]+@[^@]+\.rc\.99$/);
     assert.throws(() =>

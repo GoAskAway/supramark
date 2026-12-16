@@ -178,7 +178,7 @@ export function renderVideoContainerRN({
   node,
   key,
   styles,
-}: ContainerRNRenderArgs): React.ReactNode {
+}: ContainerRNRenderArgs) {
   // Defense in depth: the parser filters types, but hosts may supply a hand-built AST.
   const data = (node?.data ?? {}) as unknown as VideoData;
   const src = typeof data.src === 'string' ? data.src : undefined;

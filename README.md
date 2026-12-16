@@ -137,18 +137,11 @@ and `@goaskaway/supramark-markdown-native-rn`; importing
 or `@goaskaway/supramark-plantuml-native-rn` registers that diagram engine's
 native adapter with `@goaskaway/supramark-engines/rn`.
 
-Install the adapter and matching engine package together, for example:
+See the [RN installation guide](packages/renderers/rn/README.md) for the
+`@rc` install commands, native dependencies, version matrix and card callbacks.
+During staging, `latest` can still point to `0.0.0-stage`.
 
-```sh
-npm install @goaskaway/supramark-d2-native-rn @goaskaway/supramark-engines
-```
-
-Import the adapter in your iOS, macOS and Android app entry points,
-then render with `createReactNativeDiagramEngine().render({ engine: 'd2', code: 'a -> b' })`
-inside an async function. Import the adapter before rendering. The npm diagram
-adapters require React Native 0.81+. Run `pod install` for iOS or macOS and
-rebuild the app after installation. For Windows, follow the adapter package's
-source-build guide.
+### Publish and verify
 
 - Run `bun scripts/npm-release.ts plan` to list the package names and versions.
 - Local `pack` requires Python 3 to stage the iOS XCFramework metadata.

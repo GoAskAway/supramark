@@ -19,6 +19,12 @@ function build(tarballDirectory, fixture) {
     '@goaskaway/supramark-markdown-native-rn',
     '@goaskaway/supramark-markdown-web',
     '@goaskaway/supramark-core',
+    '@goaskaway/supramark-rn',
+    '@goaskaway/supramark-rn-selection',
+    '@goaskaway/supramark-feature-video',
+    '@goaskaway/supramark-feature-weather',
+    '@goaskaway/supramark-feature-card-vison',
+    '@goaskaway/vison-rn',
     '@goaskaway/supramark-engines',
     '@goaskaway/graphviz-anywhere-rn',
     '@goaskaway/graphviz-anywhere-web',
@@ -56,6 +62,7 @@ function build(tarballDirectory, fixture) {
   app.dependencies = {
     react: app.dependencies.react,
     'react-native': reactNativeVersion,
+    'react-native-svg': '15.15.3',
     ...dependencies,
   };
   writeFileSync(packageJson, JSON.stringify(app, null, 2));
@@ -76,15 +83,18 @@ function build(tarballDirectory, fixture) {
   writeFileSync(
     path.join(fixture, 'index.js'),
     `import React, { useEffect, useState } from 'react';
-import { AppRegistry, Text } from 'react-native';
+import { AppRegistry, Text, View } from 'react-native';
+// Metro can defer named imports until the parent effect, after Supramark parses.
+import '@goaskaway/supramark-markdown-native-rn';
+import { parse } from '@goaskaway/supramark-core/rn';
+import { Supramark } from '@goaskaway/supramark-rn';
 import { name } from './app.json';
-import { parseJsonNative } from '@goaskaway/supramark-markdown-native-rn';
 import { renderDot } from '@goaskaway/graphviz-anywhere-rn';
 import { renderViaNative } from '@goaskaway/supramark-engines/rn';
 ${adapters.map(engine => `import '@goaskaway/supramark-${engine}-native-rn';`).join('\n')}
 
 async function verifyNativePackages() {
-  const ast = JSON.parse(await parseJsonNative('# Android smoke test'));
+  const ast = await parse('# Android smoke test');
   if (ast.children[0]?.type !== 'heading') {
     throw new Error('Unexpected native Markdown output');
   }
@@ -113,7 +123,19 @@ function App() {
       .then(() => setStatus('${passed}'))
       .catch(error => setStatus('${failed}: ' + error.message));
   }, []);
-  return React.createElement(Text, { accessible: true, style: { padding: 32 } }, status);
+  const markdown = [
+    ':::vison', '{"type":"text","props":{"text":"VisonReady"}}', ':::', '',
+    ':::weather yaml', 'location: WeatherReady', ':::', '',
+    ':::video', '{"src":"https://example.org/movie.mp4","title":"VideoReady"}', ':::',
+  ].join('\\n');
+  return React.createElement(View, { style: { paddingTop: 32 } },
+    React.createElement(Text, { accessible: true }, status),
+    React.createElement(Supramark, {
+      markdown,
+      errorFallback: error => React.createElement(Text, { accessible: true },
+        '${failed}: ' + error.type + ': ' + error.message)
+    })
+  );
 }
 
 AppRegistry.registerComponent(name, () => App);
@@ -172,27 +194,35 @@ async function smoke(fixture) {
   assert.match(start, /Status: ok/);
 
   const deadline = Date.now() + 120000;
+  const expected = [passed, 'VisonReady', 'WeatherReady', 'Play video: VideoReady'];
+  let missing = expected;
+  let lastDumpError;
   while (Date.now() < deadline) {
     let screen;
     try {
       adb('shell', 'uiautomator', 'dump', dump);
       screen = adb('exec-out', 'cat', dump);
-    } catch {
+      lastDumpError = undefined;
+    } catch (cause) {
+      lastDumpError = cause;
       await setTimeout(1000);
       continue;
     }
     const error = screen.match(new RegExp(`text="(${failed}[^"]*)"`));
     if (error) throw new Error(error[1]);
-    if (screen.includes(passed)) {
+    missing = expected.filter(label => !screen.includes(label));
+    if (missing.length === 0) {
       console.log(
-        'Android rendered all three diagrams and preserved the PlantUML relationship label'
+        'Android verified native diagram SVG and displayed Vison, weather and video cards'
       );
       return;
     }
     await setTimeout(1000);
   }
   console.error(adb('logcat', '-d', '-t', '200', 'AndroidRuntime:E', 'ReactNativeJS:V', '*:S'));
-  throw new Error('The Android release smoke test did not finish');
+  throw new Error('Android smoke test timed out. Missing labels: ' + missing.join(', '), {
+    cause: lastDumpError,
+  });
 }
 
 const [command, first, second] = process.argv.slice(2);

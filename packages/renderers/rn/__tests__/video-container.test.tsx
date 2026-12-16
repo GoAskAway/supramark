@@ -281,18 +281,21 @@ describe(':::video container rendering (RN)', () => {
     expect(collectHostTypes(renderer!.toJSON()).has('Image')).toBe(false);
   });
 
-  test('missing renderer renders an empty generic container (documented fallback)', async () => {
+  test('a host renderer takes precedence over the built-in video card', async () => {
     let renderer: ReactTestRenderer | null = null;
     await act(async () => {
-      renderer = create(React.createElement(Supramark, { ast: videoAst }));
+      renderer = create(React.createElement(Supramark, {
+        ast: videoAst,
+        containerRenderers: { video: () => 'Custom player' },
+      }));
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
     const text = flattenText(renderer!.toJSON());
 
-    // No renderer → generic block with no params and empty children → blank.
-    expect(text).toBe('');
+    expect(text).toBe('Custom player');
+    await act(async () => renderer!.unmount());
   });
 });
 
