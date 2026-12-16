@@ -75,6 +75,7 @@
   "dependencies": {
     "@actrium/graphviz-anywhere-web": "workspace:*",
     "@actrium/graphviz-anywhere-rn": "workspace:*",
+    "@ungap/structured-clone": "^1.3.0",
     "mathjax-full": "^3.2.2"
   },
   "peerDependencies": {

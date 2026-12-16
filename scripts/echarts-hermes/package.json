@@ -1,0 +1,14 @@
+{
+  "name": "supramark-echarts-hermes-test",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@babel/core": "7.29.20",
+    "@react-native/babel-preset": "0.79.6",
+    "@react-native/metro-config": "0.79.6",
+    "echarts": "5.6.0",
+    "metro": "0.82.5",
+    "react": "19.0.0",
+    "react-native": "0.79.6"
+  }
+}

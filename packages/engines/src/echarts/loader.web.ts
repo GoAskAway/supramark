@@ -1,6 +1,5 @@
-import echartsFactory from './echarts';
-import type { DiagramRenderFn } from './types';
-import vegaLiteFactory from './vega-lite';
+import echartsFactory from './index';
+import type { DiagramRenderFn } from '../types';
 
 /**
  * Minimal surfaces of the dynamically-imported `echarts/*` subpath modules.
@@ -28,16 +27,7 @@ interface EchartsComponentsModule {
   LegendComponent: unknown;
 }
 
-/** The two vega runtime modules are passed opaquely into the factory. */
-type VegaModule = Record<string, unknown>;
-
-/**
- * Shared JS SVG loaders for browser-like hosts.
- *
- * These loaders do not depend on browser DOM rendering. ECharts uses its SVG
- * SSR path and Vega/Vega-Lite use headless SVG export, so Web and RN can share
- * the same output contract: source in, SVG string out.
- */
+/** Web uses the modular ECharts entry points so bundlers can tree-shake them. */
 export async function loadEchartsSvgRender(): Promise<DiagramRenderFn> {
   // `as string` keeps the specifier unresolved so TS does not require the
   // optional `echarts` peer dependency to be installed at type-check time.
@@ -68,16 +58,4 @@ export async function loadEchartsSvgRender(): Promise<DiagramRenderFn> {
     components.TitleComponent,
     components.LegendComponent,
   ]) as DiagramRenderFn;
-}
-
-export async function loadVegaLiteSvgRender(): Promise<DiagramRenderFn> {
-  // See loadEchartsSvgRender: the specifier must stay a string literal so
-  // Vite/Rollup can split it into a chunk; a `import(variable)` form regresses
-  // to a bare specifier on the deployed static site (issue #79).
-  const [Vega, VegaLite] = await Promise.all([
-    import('vega' as string) as Promise<VegaModule>,
-    import('vega-lite' as string) as Promise<VegaModule>,
-  ]);
-
-  return vegaLiteFactory([Vega, VegaLite]) as DiagramRenderFn;
 }

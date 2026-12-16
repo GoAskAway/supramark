@@ -64,6 +64,26 @@ describe('JS SVG diagram engines', () => {
     expect(calls).toEqual(['vega-lite', 'vega-lite']);
   });
 
+  it('loads Vega-Lite on RN without a built-in structuredClone', async () => {
+    // Use a fresh module cache because Vega-Lite reads structuredClone on import.
+    const script = `
+      delete globalThis.structuredClone;
+      const { createReactNativeDiagramEngine } = await import('./src/rn');
+      if (typeof structuredClone !== 'undefined') throw new Error('Eager global mutation');
+      const result = await createReactNativeDiagramEngine().render({
+        engine: 'vega-lite',
+        code: ${JSON.stringify(VEGA_LITE_CODE)},
+      });
+      if (!result.success || !result.payload.startsWith('<svg')) throw new Error(result.payload);
+    `;
+    const child = Bun.spawn([process.execPath, '-e', script], {
+      cwd: import.meta.dir + '/..',
+      stderr: 'pipe',
+    });
+    const errors = await new Response(child.stderr).text();
+    expect({ exitCode: await child.exited, errors }).toEqual({ exitCode: 0, errors: '' });
+  });
+
   it('renders ECharts and Vega-family diagrams through the default RN SVG route', async () => {
     const engine = createReactNativeDiagramEngine();
     const cases = [

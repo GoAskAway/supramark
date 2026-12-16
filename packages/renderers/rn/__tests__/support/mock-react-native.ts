@@ -46,10 +46,12 @@ mock.module('react-native-svg', () => ({
   SvgXml: 'SvgXml',
   SvgAst: 'SvgAst',
   parse: (xml: string, middleware?: (ast: unknown) => unknown) => {
+    if (xml === '__no_root__') return null;
     if (xml === '__parse_error__') throw new Error('bad xml');
     const tspan = { tag: 'tspan', props: {}, children: [xml], parent: null, Tag: 'TSpan' };
     const text = { tag: 'text', props: {}, children: [tspan], parent: null, Tag: 'Text' };
-    const root = { tag: 'svg', props: {}, children: [text], parent: null, Tag: 'Svg' };
+    const tag = xml.match(/^\s*<([\w:-]+)/)?.[1] ?? 'svg';
+    const root = { tag, props: {}, children: [text], parent: null, Tag: 'Svg' };
     return middleware ? middleware(root) : root;
   },
 }));

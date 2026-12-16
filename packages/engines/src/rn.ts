@@ -4,7 +4,8 @@ import {
   pickGraphvizDiagramOptions,
   resolveGraphvizAnywhereRnExports,
 } from './graphviz';
-import { loadEchartsSvgRender, loadVegaLiteSvgRender } from './js-chart-loaders';
+import echartsFactory from './echarts';
+import { loadVegaLiteSvgRender } from './vega-lite/loader';
 import { getNativeEngineAdapter, renderViaNative } from './rn-native-adapter';
 import type {
   DiagramEngineOptions,
@@ -55,7 +56,7 @@ export function createReactNativeDiagramEngine(
     },
     vegaLite: {
       render: options.vegaLite?.render,
-      loadRender: options.vegaLite?.loadRender ?? loadVegaLiteSvgRender,
+      loadRender: options.vegaLite?.loadRender ?? loadReactNativeVegaLite,
     },
   });
 
@@ -108,6 +109,26 @@ export function createReactNativeDiagramEngine(
       return inner.render(params);
     },
   };
+}
+
+async function loadEchartsSvgRender() {
+  // The common build includes SVG, line/bar/pie/scatter and the TS helpers.
+  // Metro 0.82 resolves modular ECharts' tslib 2.3 import to a broken default
+  // export on Hermes. Keep that dependency graph out of the RN bundle (#316).
+  const echarts: unknown = await import('echarts/dist/echarts.common' as string);
+  return echartsFactory([echarts]);
+}
+
+async function loadReactNativeVegaLite() {
+  // Vega-Lite reads this global during module evaluation. Older Hermes versions
+  // lack it, so install it only when the default RN Vega loader is requested.
+  if (typeof globalThis.structuredClone !== 'function') {
+    const { default: clone } = (await import('@ungap/structured-clone' as string)) as {
+      default: typeof globalThis.structuredClone;
+    };
+    globalThis.structuredClone ??= clone;
+  }
+  return loadVegaLiteSvgRender();
 }
 
 function createReactNativeGraphvizAdapterLoader(): () => Promise<GraphvizRenderAdapter> {

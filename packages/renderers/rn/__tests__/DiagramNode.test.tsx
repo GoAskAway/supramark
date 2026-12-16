@@ -324,6 +324,58 @@ describe('DiagramNode streaming defer/render', () => {
     await unmount(secondRenderer);
   });
 
+  test('rejects an empty SVG before caching it or waiting indefinitely', async () => {
+    const node = createDiagramNode(true, 'dot');
+    const renderer = await renderWithState(node, 'complete', enabledCacheConfig);
+    await resolveEngine({ ...successfulResult(), payload: '<!-- no diagram -->' });
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    await unmount(renderer);
+
+    const retry = await renderWithState(node, 'complete', enabledCacheConfig);
+    expect(engineState.renderCalls).toBe(2);
+    await unmount(retry);
+  });
+
+  test('shows SVG parser errors instead of leaving the diagram blank', async () => {
+    const renderer = await renderWithState(createDiagramNode(true, 'dot'), 'complete');
+    await resolveEngine({ ...successfulResult(), payload: '__parse_error__' });
+
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    expect(JSON.stringify(renderer.toJSON())).toContain('SVG parsing failed: bad xml');
+    await unmount(renderer);
+  });
+
+  test.each(['__parse_error__', '<html/>', '<path d="M0 0"/>'])(
+    'rejects %s, retries on remount and caches only the valid SVG',
+    async payload => {
+      const node = createDiagramNode(true, 'dot');
+      const mount = () => renderWithState(node, 'complete', enabledCacheConfig);
+      const first = await mount();
+      await resolveEngine({ ...successfulResult(), payload });
+      expect(hasTestId(first, 'supramark-diagram-error')).toBe(true);
+      expect(JSON.stringify(first.toJSON())).toContain('SVG parsing failed:');
+      await unmount(first);
+
+      const retry = await mount();
+      expect(engineState.renderCalls).toBe(2);
+      await resolveEngine(successfulResult());
+      expect(retry.root.findAll(node => node.type === 'SvgAst')).toHaveLength(1);
+      await unmount(retry);
+
+      const restored = await mount();
+      expect(engineState.renderCalls).toBe(2);
+      expect(restored.root.findAll(node => node.type === 'SvgAst')).toHaveLength(1);
+      await unmount(restored);
+    }
+  );
+
+  test('reports a missing SVG root when the XML parser returns null', async () => {
+    const renderer = await renderWithState(createDiagramNode(true), 'complete');
+    await resolveEngine({ ...successfulResult(), payload: '__no_root__' });
+    expect(hasTestId(renderer, 'supramark-diagram-error')).toBe(true);
+    await unmount(renderer);
+  });
+
   test('keeps normalization failures distinguishable from engine render failures', async () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
     await resolveEngine(normalizationFailureResult());
@@ -479,11 +531,20 @@ describe('DiagramNode streaming defer/render', () => {
     await unmount(renderer);
   });
 
+  test('preserves a self-closing SVG root when deriving the viewBox', async () => {
+    const renderer = await renderWithState(createDiagramNode(true), 'complete');
+    await resolveEngine({ ...successfulResult(), payload: '<svg width="10" height="20"/>' });
+    const svg = renderer.root.findAll(node => node.type === 'SvgAst')[0];
+    const xml = svg.props.ast.children[0].children[0].children[0];
+    expect(xml).toBe('<svg viewBox="0 0 10 20"/>');
+    await unmount(renderer);
+  });
+
   test('scales the svg to the box instead of to a fixed pixel size', async () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
     await resolveEngine(wideResult());
 
-    // SvgXmlDecoded hands the width/height to `SvgAst` as the root <svg> override.
+    // The root <svg> scales to the measured diagram box.
     const svg = renderer.root.findAll(node => node.type === 'SvgAst')[0];
     expect(svg?.props.override).toMatchObject({ width: '100%', height: '100%' });
     await unmount(renderer);

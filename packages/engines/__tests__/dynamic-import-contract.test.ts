@@ -87,8 +87,9 @@ describe('dynamic import specifier contract', () => {
   });
 
   it('echarts and vega-lite loaders import their bare specifiers as static literals', () => {
-    const loadersPath = resolve(enginesSrc, 'js-chart-loaders.ts');
-    const sites = collectDynamicImports(loadersPath);
+    const sites = ['echarts/loader.web.ts', 'vega-lite/loader.ts'].flatMap(file =>
+      collectDynamicImports(resolve(enginesSrc, file))
+    );
     const literalSpecs = new Set(
       sites.filter(s => s.kind !== 'non-literal' && s.specifier !== null).map(s => s.specifier as string)
     );
