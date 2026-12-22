@@ -41,22 +41,38 @@ describe('decodeSvgTextEntities', () => {
   });
 });
 
+// The mock returns the XML nodes before conversion to React elements.
+function parseLabel(input: string) {
+  const root = parseDecodedSvg(input) as unknown as {
+    children: { children: { children: unknown[] }[] }[];
+  };
+  return root.children[0].children[0].children;
+}
+
 describe('parseDecodedSvg', () => {
+  test('ignores a CDATA opener in a comment before a real section', () => {
+    expect(parseLabel('<!-- <![CDATA[ -->&#65;<![CDATA[&#66;]]>')).toEqual(['A', '&#66;']);
+  });
+
+  test('preserves literal CDATA between identical encoded text runs', () => {
+    const runs = parseLabel(
+      '&#65;<![CDATA[&#65;]]>&#65;<![CDATA[&#x41;\n&amp; &lt; &amp;#65;]]>&lt;'
+    );
+    expect(runs).toEqual(['A', '&#65;', 'A', '&#x41;\n&amp; &lt; &amp;#65;', '<']);
+  });
+
   test('decodes the four PlantUML labels from #319 inside a nested text run', () => {
-    const ast = parseDecodedSvg(
+    const runs = parseLabel(
       '&#29992;&#25143; &#31995;&#32479; &#30331;&#24405;&#35831;&#27714; &#30331;&#24405;&#25104;&#21151;'
     );
-    const root = ast as unknown as { children: { children: { children: unknown[] }[] }[] };
-    expect(root.children[0].children[0].children).toEqual([
+    expect(runs).toEqual([
       '\u7528\u6237 \u7cfb\u7edf \u767b\u5f55\u8bf7\u6c42 \u767b\u5f55\u6210\u529f',
     ]);
   });
 
   test('decodes text inside nested label elements', () => {
-    const ast = parseDecodedSvg('i&lt;n&lt;br/&gt;loop');
-    // The mock returns the XML nodes before conversion to React elements.
-    const root = ast as unknown as { children: { children: { children: unknown[] }[] }[] };
-    expect(root.children[0].children[0].children).toEqual(['i<n<br/>loop']);
+    const runs = parseLabel('i&lt;n&lt;br/&gt;loop');
+    expect(runs).toEqual(['i<n<br/>loop']);
   });
 
   test('propagates parser failures to the diagram cache factory', () => {

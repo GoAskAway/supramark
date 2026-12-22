@@ -5,10 +5,8 @@ type XmlAST = Parameters<NonNullable<Parameters<typeof parse>[1]>>[0];
 /**
  * Text references the SVG emitters produce. `react-native-svg`'s XML parser
  * copies text runs verbatim — it decodes no entities — so a `&lt;` paints as
- * the literal reference instead of `<`. Its CDATA branch would preserve raw
- * text, but switching the engines to CDATA would change the SVG they emit for
- * every consumer; decoding the AST text children instead leaves the markup
- * untouched and makes `<` an ordinary React text character.
+ * the literal reference instead of `<`. Decoding AST text children keeps
+ * decoded characters out of the markup parser.
  */
 const TEXT_ENTITIES: Record<string, string> = {
   '&lt;': '<',
@@ -52,9 +50,34 @@ function decodeNode(node: XmlAST): XmlAST {
   };
 }
 
+// The parser drops CDATA boundaries. Escape its literal ampersands once so
+// the single AST decoding pass restores them. Skip markers inside comments
+// and processing instructions, leaving malformed input to the XML parser.
+function protectCdata(xml: string): string {
+  if (!xml.includes('<![CDATA[')) return xml;
+
+  const starts = /<!--|<\?|<!\[CDATA\[/g;
+  const ends: Record<string, string> = { '<!--': '-->', '<?': '?>', '<![CDATA[': ']]>' };
+  let result = '';
+  let cursor = 0;
+  let match;
+  while ((match = starts.exec(xml))) {
+    const end = ends[match[0]];
+    const index = xml.indexOf(end, starts.lastIndex);
+    if (index < 0) break;
+    if (match[0] === '<![CDATA[') {
+      result += xml.slice(cursor, starts.lastIndex);
+      result += xml.slice(starts.lastIndex, index).replace(/&/g, '&amp;');
+      cursor = index;
+    }
+    starts.lastIndex = index + end.length;
+  }
+  return result + xml.slice(cursor);
+}
+
 /** Parse and decode once, before a diagram becomes eligible for caching. */
 export function parseDecodedSvg(xml: string) {
-  const ast = parse(xml, decodeNode);
+  const ast = parse(protectCdata(xml), decodeNode);
   if (!ast) throw new Error('Missing SVG root');
   if (ast.tag !== 'svg') throw new Error(`Expected <svg> root, got <${ast.tag}>`);
   return ast;

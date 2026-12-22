@@ -48,7 +48,9 @@ mock.module('react-native-svg', () => ({
   parse: (xml: string, middleware?: (ast: unknown) => unknown) => {
     if (xml === '__no_root__') return null;
     if (xml === '__parse_error__') throw new Error('bad xml');
-    const tspan = { tag: 'tspan', props: {}, children: [xml], parent: null, Tag: 'TSpan' };
+    // The parser exposes ordinary text and CDATA as indistinguishable strings.
+    const runs = xml.split(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/).filter(Boolean);
+    const tspan = { tag: 'tspan', props: {}, children: runs, parent: null, Tag: 'TSpan' };
     const text = { tag: 'text', props: {}, children: [tspan], parent: null, Tag: 'Text' };
     const tag = xml.match(/^\s*<([\w:-]+)/)?.[1] ?? 'svg';
     const root = { tag, props: {}, children: [text], parent: null, Tag: 'Svg' };
