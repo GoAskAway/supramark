@@ -33,7 +33,7 @@ function isXmlChar(code: number): boolean {
 
 /** Decode the references an SVG text run may carry into real characters. */
 export function decodeSvgTextEntities(text: string): string {
-  return text.replace(ENTITY_PATTERN, (entity, decimal, hex) => {
+  return text.replace(ENTITY_PATTERN, (entity, decimal?: string, hex?: string) => {
     if (decimal === undefined && hex === undefined) return TEXT_ENTITIES[entity] ?? entity;
     const code = hex === undefined ? Number(decimal) : parseInt(hex, 16);
     return isXmlChar(code) ? String.fromCodePoint(code) : entity;
