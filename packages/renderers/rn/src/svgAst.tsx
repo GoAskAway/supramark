@@ -16,15 +16,30 @@ const TEXT_ENTITIES: Record<string, string> = {
   '&amp;': '&',
   '&quot;': '"',
   '&apos;': "'",
-  '&#39;': "'",
   '&nbsp;': ' ',
 };
 
-const ENTITY_PATTERN = /&(?:lt|gt|amp|quot|apos|#39|nbsp);/g;
+const ENTITY_PATTERN = /&(?:lt|gt|amp|quot|apos|nbsp|#([0-9]+)|#x([0-9a-fA-F]+));/g;
+
+// XML 1.0 Char excludes surrogates, most controls and U+FFFE/U+FFFF.
+function isXmlChar(code: number): boolean {
+  return (
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
 
 /** Decode the references an SVG text run may carry into real characters. */
 export function decodeSvgTextEntities(text: string): string {
-  return text.replace(ENTITY_PATTERN, entity => TEXT_ENTITIES[entity] ?? entity);
+  return text.replace(ENTITY_PATTERN, (entity, decimal, hex) => {
+    if (decimal === undefined && hex === undefined) return TEXT_ENTITIES[entity] ?? entity;
+    const code = hex === undefined ? Number(decimal) : parseInt(hex, 16);
+    return isXmlChar(code) ? String.fromCodePoint(code) : entity;
+  });
 }
 
 /** Decode every text run in the subtree, leaving the element nodes intact. */
