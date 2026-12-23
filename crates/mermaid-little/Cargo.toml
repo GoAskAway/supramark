@@ -1,8 +1,8 @@
 [package]
 name = "mermaid-little"
-version = "11.14.0-6"
+version = "11.14.0-7"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.88"
 license = "MIT"
 authors = ["kookyleo <kookyleo@gmail.com>"]
 description = "Lightweight .mmd to .svg converter — byte-exact SVG parity with upstream Mermaid"
@@ -118,9 +118,9 @@ log = "0.4"
 # workspace resolves to a single copy.
 unicode-width = "0.1"
 env_logger = { version = "0.11", optional = true }
-# QuickJS bindings for the optional `katex` feature. Pinned to 0.10 (last
-# release compatible with rust-version = "1.82"; 0.11+ requires 1.87).
-rquickjs = { version = "0.10", optional = true }
+# QuickJS bindings for optional KaTeX and Cose Bilkent. 0.15.0 fixes
+# RUSTSEC-2026-0709 and requires Rust 1.87; dagre requires Rust 1.88.
+rquickjs = { version = "0.15.0", optional = true }
 # Config / preprocess / detect pipeline (Wave 0).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

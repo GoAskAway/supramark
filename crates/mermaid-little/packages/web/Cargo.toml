@@ -2,7 +2,7 @@
 name = "mermaid-little-web"
 version = "11.14.0-1"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.88"
 license = "MIT"
 authors = ["kookyleo <kookyleo@gmail.com>"]
 description = "wasm-bindgen wrapper for mermaid-little — run Mermaid → SVG in the browser"
