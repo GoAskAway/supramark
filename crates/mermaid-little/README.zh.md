@@ -8,6 +8,10 @@
 
 mermaid-little 读取 `.mmd` 源文本，输出 `.svg` —— 与 Mermaid 功能相同，但以原生 Rust 库 + CLI 形态运行，**运行时零 JS / DOM 依赖**。姊妹项目是 [plantuml-little](https://github.com/Actrium/plantuml-little)，布局后端构建在完整的 dagre.js port [dagre-rs](https://github.com/Actrium/dagre-rs) 之上。
 
+## 最低 Rust 版本
+
+构建 mermaid-little（包括 Native 和 WebAssembly wrapper）需要 Rust 1.88 或更高版本。可选的 `katex` 和 `cose_bilkent` 功能使用已修复的 `rquickjs` 0.15 系列。
+
 ## 当前状态
 
 **收敛阶段。** 25 种 diagram 全部已 parser/layout/render 接通，12 路 wave 累计推进；`cargo test` 全绿（666 lib tests）。截至 2026-05-03，sweep_all **1200 / 1328 byte-exact ≈ 90.4%**。

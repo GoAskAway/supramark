@@ -14,6 +14,10 @@ JS / DOM dependency at runtime**. Sibling project to
 on top of the complete dagre.js port at
 [dagre-rs](https://github.com/Actrium/dagre-rs).
 
+## Minimum supported Rust version
+
+Rust 1.88 or later is required to build mermaid-little, including its native and WebAssembly wrappers. The optional `katex` and `cose_bilkent` features use the patched `rquickjs` 0.15 series.
+
 ## Status
 
 **Convergence phase.** All 25 diagram types now parse, layout, and

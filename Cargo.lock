@@ -295,7 +295,7 @@ dependencies = [
  "markdown",
  "regex",
  "roxmltree",
- "rquickjs 0.15.0",
+ "rquickjs",
  "serde",
  "serde_json",
  "supramark-diagram-core",
@@ -560,17 +560,6 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
@@ -721,7 +710,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
- "hashbrown 0.17.1",
+ "hashbrown",
 ]
 
 [[package]]
@@ -863,7 +852,7 @@ checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
 
 [[package]]
 name = "mermaid-little"
-version = "11.14.0-6"
+version = "11.14.0-7"
 dependencies = [
  "dagre 0.1.1",
  "env_logger",
@@ -873,7 +862,7 @@ dependencies = [
  "mermaid-little",
  "regex",
  "roxmltree",
- "rquickjs 0.10.0",
+ "rquickjs",
  "serde",
  "serde_json",
  "serde_norway",
@@ -1220,31 +1209,11 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rquickjs"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a135375fbac5ba723bb6a48f432a72f81539cedde422f0121a86c7c4e96d8e0d"
-dependencies = [
- "rquickjs-core 0.10.0",
-]
-
-[[package]]
-name = "rquickjs"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
- "rquickjs-core 0.15.0",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bccb7121a123865c8ace4dea42e7ed84d78b90cbaf4ca32c59849d8d210c9672"
-dependencies = [
- "hashbrown 0.16.1",
- "relative-path",
- "rquickjs-sys 0.10.0",
+ "rquickjs-core",
 ]
 
 [[package]]
@@ -1253,18 +1222,9 @@ version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
- "hashbrown 0.17.1",
+ "hashbrown",
  "relative-path",
- "rquickjs-sys 0.15.0",
-]
-
-[[package]]
-name = "rquickjs-sys"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57b1b6528590d4d65dc86b5159eae2d0219709546644c66408b2441696d1d725"
-dependencies = [
- "cc",
+ "rquickjs-sys",
 ]
 
 [[package]]
@@ -1489,7 +1449,7 @@ dependencies = [
 
 [[package]]
 name = "supramark-diagram"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "d2-little",
  "graphviz-anywhere",

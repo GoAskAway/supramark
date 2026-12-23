@@ -2,7 +2,7 @@
 name = "supramark-mermaid-native"
 version = "11.14.0-1"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.88"
 license = "MIT"
 authors = ["kookyleo <kookyleo@gmail.com>"]
 description = "C ABI wrapper around mermaid-little — Mermaid → SVG for React Native / iOS / Android / Linux / macOS / Windows native hosts"
