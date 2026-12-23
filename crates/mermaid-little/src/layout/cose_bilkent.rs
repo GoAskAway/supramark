@@ -1078,7 +1078,10 @@ pub fn run_spring_embedder(graph: &mut LGraph, state: &mut SimulationState) {
 
     while state.total_iterations < state.max_iterations {
         state.total_iterations += 1;
-        if state.total_iterations % CoSEConstants::CONVERGENCE_CHECK_PERIOD == 0 {
+        if state
+            .total_iterations
+            .is_multiple_of(CoSEConstants::CONVERGENCE_CHECK_PERIOD)
+        {
             if state.is_converged() {
                 break;
             }

@@ -372,7 +372,7 @@ pub fn layout(d: &StateDiagram, theme: &ThemeVariables) -> Result<StateLayout> {
             // Composites at depth 1/3/5/... get only the plain cluster class.
             if matches!(state.kind, StateKind::Composite | StateKind::Divider) {
                 let depth = composite_depth(&state.id, &d.states);
-                let alt = depth >= 2 && depth % 2 == 0;
+                let alt = depth >= 2 && depth.is_multiple_of(2);
                 if alt {
                     css_classes.push_str(" statediagram-cluster statediagram-cluster-alt");
                 } else {

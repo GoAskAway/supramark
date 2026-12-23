@@ -536,7 +536,7 @@ impl<'a> LayoutState<'a> {
             let _ = y;
 
             // Decide where this boundary's currentBounds starts.
-            if i_pos == 0 || (i_pos as u32) % self.conf.c4_boundary_in_row == 0 {
+            if i_pos == 0 || (i_pos as u32).is_multiple_of(self.conf.c4_boundary_in_row) {
                 let x0 = parent_bounds.data.startx.unwrap_or(0.0) + self.conf.diagram_margin_x;
                 let y0 = parent_bounds.data.stopy.unwrap_or(0.0) + self.conf.diagram_margin_y + y;
                 current_bounds.set_data(x0, x0, y0, y0);

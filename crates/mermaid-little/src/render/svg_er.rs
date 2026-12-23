@@ -480,7 +480,7 @@ fn parse_generic_types(input: &str) -> String {
         }
         let mut has_starting_tilde = false;
         let mut s = input.to_string();
-        if tilde_count % 2 != 0 && s.starts_with('~') {
+        if !tilde_count.is_multiple_of(2) && s.starts_with('~') {
             s = s[1..].to_string();
             has_starting_tilde = true;
         }
