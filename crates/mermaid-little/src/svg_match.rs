@@ -171,7 +171,7 @@ fn base64_decode(input: &[u8]) -> Option<Vec<u8>> {
         }
         filtered.push(b);
     }
-    if filtered.len() % 4 != 0 {
+    if !filtered.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(filtered.len() / 4 * 3);

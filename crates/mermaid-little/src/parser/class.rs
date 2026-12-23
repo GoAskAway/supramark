@@ -1523,7 +1523,7 @@ fn process_set(input: &str) -> String {
     }
     let mut has_starting_tilde = false;
     let mut working = input.to_string();
-    if tilde_count % 2 != 0 && working.starts_with('~') {
+    if !tilde_count.is_multiple_of(2) && working.starts_with('~') {
         working = working[1..].to_string();
         has_starting_tilde = true;
     }

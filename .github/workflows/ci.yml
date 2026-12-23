@@ -497,13 +497,8 @@ jobs:
       - name: cargo test -p mermaid-little (lib + integration)
         run: cargo test -p mermaid-little
 
-  # mermaid-little fmt + clippy gate, mirroring `d2-little-full` (the second
-  # half of #123's "Suggested shape"). Clippy is non-blocking for now
-  # (`continue-on-error`) because the crate has 19 pre-existing warnings
-  # (12 × redundant `&` in `format!`, 7 × `?` operator, per #123), so
-  # `-D warnings` would fail the step on a clean tree. Once those are
-  # cleaned up, drop `continue-on-error` to make clippy gating. rustfmt is
-  # gating today — an unformatted PR should not merge.
+  # Match the strict crate-release.yml checks so a green PR cannot merge
+  # a Mermaid crate that fails the publication lint gate.
   mermaid-little-lint:
     name: mermaid-little Rust (fmt + clippy)
     runs-on: ubuntu-latest
@@ -529,8 +524,7 @@ jobs:
       - name: rustfmt
         run: cargo fmt -p mermaid-little --check
 
-      - name: clippy (deny warnings, non-blocking — see #123)
-        continue-on-error: true
+      - name: clippy (deny warnings)
         run: cargo clippy -p mermaid-little --all-targets -- -D warnings
 
   # plantuml-little byte-exact reference-SVG suite (issue #46, "Full" tier).
