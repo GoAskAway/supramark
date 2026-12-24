@@ -1,7 +1,12 @@
 import { describe, expect, it, mock } from 'bun:test';
 import React from 'react';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
-import type { SupramarkNode, SupramarkRootNode } from '@supramark/core';
+import {
+  BUILT_IN_DIAGRAM_ENGINES,
+  type SupramarkConfig,
+  type SupramarkNode,
+  type SupramarkRootNode,
+} from '@supramark/core';
 
 import './support/mock-react-native';
 import './support/mock-renderer';
@@ -90,10 +95,13 @@ function textContents(root: ReactTestRenderer['root']): string[] {
   return root.findAllByType('Text').map(inst => flattenText(inst.props.children));
 }
 
-async function renderAst(ast: SupramarkRootNode): Promise<ReactTestRenderer> {
+async function renderAst(
+  ast: SupramarkRootNode,
+  config?: SupramarkConfig
+): Promise<ReactTestRenderer> {
   let renderer: ReactTestRenderer | null = null;
   await act(async () => {
-    renderer = create(React.createElement(Supramark, { ast }));
+    renderer = create(React.createElement(Supramark, { ast, config }));
     // Let the async parse effect (expandOpaqueContainers / preHighlightAll) flush.
     await Promise.resolve();
     await Promise.resolve();
@@ -185,6 +193,39 @@ describe('parse-smoke: real parser output drives the renderer (issue #125)', () 
     // The divider is a host View; with only text + a divider, at least one View
     // must be present (the thematic_break), proving it didn't fall through to null.
     expect(renderer.root.findAllByType('View').length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('diagram height from the public RN configuration', () => {
+  it('reserves one box for every diagram fence in a mixed document', async () => {
+    // The parser also recognizes these two fences, even without a native adapter.
+    const languages = [...BUILT_IN_DIAGRAM_ENGINES, 'chart.js', 'plotly'];
+    const markdown = languages.map(lang => `\`\`\`${lang}\nexample\n\`\`\``).join('\n\n');
+    const ast = realParser.parse(markdown) as SupramarkRootNode;
+    const renderer = await renderAst(ast, {
+      diagram: { height: 256, maxWidth: 320, align: 'right' },
+    });
+    const boxes = renderer.root.findAllByProps({ testID: 'supramark-diagram-rendering' });
+    expect(boxes).toHaveLength(languages.length);
+    for (const box of boxes) {
+      expect(Object.assign({}, ...[box.props.style].flat())).toMatchObject({
+        height: 256,
+        maxWidth: 320,
+        alignSelf: 'flex-end',
+      });
+    }
+    await act(async () => renderer.unmount());
+  });
+
+  it('keeps disabled diagrams on the original code path', async () => {
+    const ast = realParser.parse('```mermaid\ngraph TD; A-->B;\n```') as SupramarkRootNode;
+    const renderer = await renderAst(ast, {
+      diagram: { height: 256 },
+      features: [{ id: '@supramark/feature-mermaid', enabled: false }],
+    });
+    expect(renderer.root.findAllByProps({ testID: 'supramark-diagram-rendering' })).toHaveLength(0);
+    expect(textContents(renderer.root).join('')).toContain('graph TD; A-->B;');
+    await act(async () => renderer.unmount());
   });
 });
 

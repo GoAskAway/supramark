@@ -219,10 +219,26 @@ export interface SupramarkDiagramConfig {
    * at its intrinsic width (never upscaled), narrowed by the container it is
    * rendered into and by this cap, whichever is smaller. Hosts pass it only to
    * keep diagrams below what the container itself allows. Display height is
-   * capped at 500 dp by trimming the width, so the aspect ratio stays exact;
+   * capped at 500 dp in automatic layout by trimming the width.
    * SVGs without intrinsic dimensions fall back to 300 dp.
    */
   maxWidth?: number;
+
+  /**
+   * Fixed diagram box height in React Native layout units (dp). Reserves the
+   * same height while receiving, rendering, displaying an SVG or reporting an
+   * error. The SVG scales uniformly to fit the box.
+   * Omitted, non-positive and non-finite values use automatic sizing.
+   * Ignored by the web renderer.
+   */
+  height?: number;
+
+  /**
+   * Horizontal alignment of the diagram box within the available space and
+   * of the drawing within that box. React Native only. By default the box
+   * follows the parent layout and the drawing is centered inside it.
+   */
+  align?: 'left' | 'center' | 'right';
 
   /** Default cache configuration */
   defaultCache?: {

@@ -41,3 +41,28 @@ individual cards. Use `onVideoPress` to own playback and `onOpenHtmlPage` to ope
 HTML. Weather shows labeled demo data. Supply a custom weather renderer for live
 data. Maps use `react-native-maps` when installed and show coordinates otherwise.
 Pass `codeHighlighter` for syntax highlighting.
+
+## Reserve space for diagrams
+
+Set `config.diagram.height` to reserve a fixed height in dp for each diagram.
+The box keeps that height while receiving a streamed fence, rendering the
+diagram, showing the SVG or reporting a diagram error.
+
+```tsx
+<Supramark
+  markdown={markdown}
+  config={{ diagram: { height: 300, maxWidth: 800, align: 'center' } }}
+/>
+```
+
+The SVG fits inside the box with its aspect ratio preserved. The parent width
+and optional `maxWidth` still limit the diagram width. Empty space can appear
+around a wide or tall drawing. Use `align: 'left'`, `'center'` or `'right'` to
+position both the diagram box and its contents horizontally. Alignment also
+works with automatic height. Without `align`, the parent positions the box
+and the drawing stays centered inside it.
+
+Omit `height` for automatic sizing with the existing 500 dp height cap.
+Invalid height values also use automatic sizing.
+This React Native option applies to diagram blocks only. Math, images and
+disabled diagrams rendered as code keep their existing layout.
