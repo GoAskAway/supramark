@@ -135,7 +135,9 @@ it('reserves the full SVG height when a paragraph has no text baseline', async (
   try {
     const tree = await renderMath('$x$', '0 -893.3 7870.9 1143.3', true);
     const svg = tree.root.findByType('SvgXml');
-    const { height, paddingTop } = svg.parent?.props.style;
+    const wrapper = svg.parent;
+    if (!wrapper) throw new Error('Expected an attachment wrapper around the inline SVG');
+    const { height, paddingTop } = wrapper.props.style;
     expect(height - paddingTop).toBe(svg.props.height);
     await act(() => tree.unmount());
   } finally {
