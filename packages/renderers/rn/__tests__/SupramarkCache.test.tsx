@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { SupramarkRootNode } from '@supramark/core';
 
 import './support/mock-react-native';
+import './support/mock-renderer';
 
 // react-test-renderer requires the act environment flag to flush effects predictably.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
