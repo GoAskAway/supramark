@@ -1,19 +1,34 @@
 import { expect, it } from 'bun:test';
 import React from 'react';
+import type { SupramarkRootNode } from '@supramark/core';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import './support/mock-react-native';
 import { engineState } from './support/mock-renderer';
 
 const { Platform, StyleSheet } = await import('react-native');
 const { Supramark } = await import('../src/Supramark');
-const { parse } = await import('../../../../crates/supramark-markdown/packages/web/dist/node.js');
+const { parse } =
+  (await import('../../../../crates/supramark-markdown/packages/web/dist/node.js')) as {
+    parse(source: string): SupramarkRootNode;
+  };
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-async function renderMath(markdown: string, viewBox: string, selection: boolean) {
-  const ast = await parse(markdown);
+async function renderMath(
+  markdown: string | SupramarkRootNode,
+  viewBox: string,
+  selection: boolean | undefined,
+  styles?: React.ComponentProps<typeof Supramark>['styles']
+) {
+  const ast = typeof markdown === 'string' ? await parse(markdown) : markdown;
   let tree!: ReactTestRenderer;
   await act(async () => {
-    tree = create(<Supramark ast={ast} selection={{ enabled: selection }} />);
+    tree = create(
+      <Supramark
+        ast={ast}
+        styles={styles}
+        selection={selection === undefined ? undefined : { enabled: selection }}
+      />
+    );
   });
   await act(async () => {
     engineState.pendingResolve?.({
@@ -120,7 +135,8 @@ it('reserves the full SVG height when a paragraph has no text baseline', async (
   try {
     const tree = await renderMath('$x$', '0 -893.3 7870.9 1143.3', true);
     const svg = tree.root.findByType('SvgXml');
-    expect(svg.parent?.props.style.height).toBe(svg.props.height);
+    const { height, paddingTop } = svg.parent?.props.style;
+    expect(height - paddingTop).toBe(svg.props.height);
     await act(() => tree.unmount());
   } finally {
     Object.assign(Platform, { OS: previous });
@@ -143,14 +159,80 @@ it('keeps the baseline for inline list markers and for parents of nested lists',
   const previous = Platform.OS;
   Object.assign(Platform, { OS: 'macos' });
   try {
-    for (const source of ['1. $x$', '1. Test $x$\n   - sub']) {
-      const tree = await renderMath(source, '0 -750 1920 1000', false);
-      const svg = tree.root.findByType('SvgXml');
-      expect(svg.props.height).toBe(14);
-      expect(svg.parent?.props.style.height).toBe(11);
-      await act(() => tree.unmount());
+    for (const selection of [undefined, false, true]) {
+      for (const source of ['1. $x$', '1. Test $x$\n   - sub']) {
+        const tree = await renderMath(source, '0 -750 1920 1000', selection);
+        const svg = tree.root.findByType('SvgXml');
+        expect(svg.props.height).toBe(14);
+        expect(svg.parent?.props.style.height).toBe(11);
+        await act(() => tree.unmount());
+      }
     }
   } finally {
     Object.assign(Platform, { OS: previous });
   }
+});
+
+for (const [name, sibling] of [
+  ['footnote', { type: 'footnote_reference', index: 1, identifier: 'a' }],
+  ['wiki link', { type: 'wiki_link', target: 'Page' }],
+  ['image fallback', { type: 'image', url: 'local.png', alt: 'alt' }],
+] as const) {
+  it(`aligns a formula next to a rendered ${name}`, async () => {
+    await withMacMath(async () => {
+      const ast: SupramarkRootNode = {
+        type: 'root',
+        children: [{ type: 'paragraph', children: [{ type: 'math_inline', value: 'x' }, sibling] }],
+      };
+      const tree = await renderMath(ast, '0 -750 1920 1000', undefined);
+      expect(tree.root.findByType('SvgXml').parent?.props.style.height).toBe(11);
+      await act(() => tree.unmount());
+    });
+  });
+}
+
+async function withMacMath(run: () => Promise<void>) {
+  const previous = Platform.OS;
+  Object.assign(Platform, { OS: 'macos' });
+  try {
+    await run();
+  } finally {
+    Object.assign(Platform, { OS: previous });
+  }
+}
+
+it('reserves a text baseline for a formula-only table cell', async () => {
+  await withMacMath(async () => {
+    const tree = await renderMath('|a|b|\n|---|---|\n|label|$y$|', '0 -442 490 647', true);
+    const svg = tree.root.findByType('SvgXml');
+    expect(svg.parent?.props.style.height).toBeGreaterThanOrEqual(17);
+    await act(() => tree.unmount());
+  });
+});
+
+it('inherits the closest inline font size through nested emphasis', async () => {
+  await withMacMath(async () => {
+    const tree = await renderMath('**bold *$x$* text**', '0 -750 1920 1000', true, {
+      strong: { fontSize: 22 },
+    });
+    expect(tree.root.findByType('SvgXml').props.height).toBe(22);
+    await act(() => tree.unmount());
+  });
+});
+
+it('preserves SVG ink entirely below the baseline', async () => {
+  const { macMathLayout } = await import('../src/inlineMathLayout');
+  const image = macMathLayout('<svg viewBox="0 25 500 37"/>', { width: 500, height: 37 }, 14);
+  expect(image.ascent).toBe(0);
+  expect(image.height).toBe(1);
+});
+
+it('keeps room below a formula next to an image fallback wrapped as a selection atom', async () => {
+  await withMacMath(async () => {
+    const tree = await renderMath('$y$![alt](local.png)', '0 -442 490 647', true);
+    const style = tree.root.findByType('SvgXml').parent?.props.style;
+    expect(style.height).toBe(17);
+    expect(style.paddingTop).toBe(7);
+    await act(() => tree.unmount());
+  });
 });

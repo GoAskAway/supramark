@@ -17,6 +17,7 @@ function buildMathRenderOptions(displayMode: boolean, timeoutMs?: number): Recor
 interface MathInlineProps {
   value: string;
   textStyle?: TextStyle;
+  inlineFontSize?: number;
   timeoutMs?: number;
 }
 
@@ -25,6 +26,7 @@ interface InlineImage {
   width: number;
   height: number;
   ascent?: number;
+  below?: number;
   lineHeight?: number;
 }
 
@@ -38,10 +40,15 @@ function fitToHeight(size: { width: number; height: number }, targetHeight: numb
 
 const defaultDiagramEngine = createReactNativeDiagramEngine();
 
-export const MathInline: React.FC<MathInlineProps> = ({ value, textStyle, timeoutMs }) => {
+export const MathInline: React.FC<MathInlineProps> = ({
+  value,
+  textStyle,
+  inlineFontSize,
+  timeoutMs,
+}) => {
   const line = React.useContext(MathLine);
   const useBaseline = line !== null;
-  const fontSize = line?.fontSize ?? textStyle?.fontSize ?? 16;
+  const fontSize = line ? (inlineFontSize ?? line.fontSize) : (textStyle?.fontSize ?? 16);
   const [image, setImage] = useState<InlineImage | null>(null);
 
   useEffect(() => {
@@ -118,17 +125,32 @@ function InlineContent({
   // Fabric anchors the bottom of the attachment at the baseline. Only
   // the ascent belongs above it. Without text, Fabric has no font metrics
   // for the baseline offset, so the attachment must contain its full depth.
-  if (image.ascent) {
+  if (image.ascent !== undefined) {
+    // A formula-only cell has no native glyphs to establish its baseline.
+    // Reserve the system font ascent so the glyph aligns with adjacent cells.
+    const paddingTop = line?.hasText ? 0 : Math.max(0, fontSize - image.ascent);
+    const height = line?.hasText
+      ? image.ascent
+      : Math.max(
+          Math.ceil(1.2 * fontSize),
+          paddingTop + image.height + Math.ceil(image.below ?? 0)
+        );
     return (
       <View
         collapsable={false}
         style={{
           width: image.width,
-          height: line?.hasText ? image.ascent : image.height,
+          height,
+          paddingTop,
           overflow: 'visible',
         }}
       >
-        <SvgXml xml={image.svg} width={image.width} height={image.height} />
+        <SvgXml
+          xml={image.svg}
+          width={image.width}
+          height={image.height}
+          style={image.below ? { top: image.below } : undefined}
+        />
       </View>
     );
   }
