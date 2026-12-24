@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  I18nManager,
   type LayoutChangeEvent,
   StyleSheet,
   Text,
@@ -8,7 +9,11 @@ import {
 } from 'react-native';
 import { SvgAst } from 'react-native-svg';
 import { parseDecodedSvg } from './svgAst';
-import type { SupramarkDiagramNode, SupramarkDiagramConfig } from '@supramark/core';
+import type {
+  SupramarkDiagramNode,
+  SupramarkDiagramConfig,
+  SupramarkDiagramEngineConfig,
+} from '@supramark/core';
 import { shouldDeferDiagramRender } from '@supramark/core';
 import { type DiagramRenderResult, type DiagramRenderService } from '@supramark/engines';
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
@@ -103,20 +108,17 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   const sourceState = useContext(SourceStateContext);
   // Open fences remain in a receiving state while their source can still grow.
   const deferRender = shouldDeferDiagramRender(node, sourceState);
-  // Resolve the existing per-engine override on top of diagram.defaultCache.
   const normalizedEngine = String(node.engine || '').toLowerCase();
+  // Display-only changes must not restart a pending or uncached engine render.
+  const engineConfig = diagramConfig?.engines?.[node.engine];
+  const defaultTimeoutMs = diagramConfig?.defaultTimeoutMs;
   const options = useMemo(
-    () => buildRenderOptions(node.engine, node.meta, diagramConfig),
-    [node.engine, node.meta, diagramConfig]
+    () => buildRenderOptions(node.meta, engineConfig, defaultTimeoutMs),
+    [node.meta, engineConfig, defaultTimeoutMs]
   );
   const cachePolicy = useMemo(
-    () =>
-      resolveDiagramCachePolicy(
-        diagramConfig?.engines?.[node.engine]?.cache,
-        diagramConfig?.defaultCache,
-        globalCache
-      ),
-    [diagramConfig, globalCache, node.engine]
+    () => resolveDiagramCachePolicy(engineConfig?.cache, diagramConfig?.defaultCache, globalCache),
+    [engineConfig?.cache, diagramConfig?.defaultCache, globalCache]
   );
   const diagramCache = getRendererCache<CachedDiagramResult>(
     `diagram:${normalizedEngine}`,
@@ -210,11 +212,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     };
   }, [
     deferRender,
-    node.engine,
     node.code,
-    node.meta,
-    diagramConfig,
-    globalCache,
     normalizedEngine,
     options,
     diagramCache,
@@ -222,9 +220,21 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     diagramEngine,
   ]);
 
+  const height = isPositiveFinite(diagramConfig?.height) ? diagramConfig.height : undefined;
+  const maxWidth = isPositiveFinite(diagramConfig?.maxWidth) ? diagramConfig.maxWidth : undefined;
+  const { alignSelf, preserveAspectRatio } = diagramAlignment(diagramConfig?.align);
+  const placeholderStyle =
+    height === undefined && !alignSelf
+      ? styles.placeholder
+      : [
+          styles.placeholder,
+          height !== undefined && styles.fixedPlaceholder,
+          { height, maxWidth, alignSelf },
+        ];
+
   if (deferRender) {
     return (
-      <View style={styles.placeholder} testID="supramark-diagram-receiving">
+      <View style={placeholderStyle} testID="supramark-diagram-receiving">
         <ActivityIndicator size="small" />
         <Text style={styles.placeholderText}>Receiving diagram ({node.engine})…</Text>
       </View>
@@ -233,7 +243,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
 
   if (!diagram && !error) {
     return (
-      <View style={styles.placeholder} testID="supramark-diagram-rendering">
+      <View style={placeholderStyle} testID="supramark-diagram-rendering">
         <ActivityIndicator size="small" />
         <Text style={styles.placeholderText}>Rendering diagram ({node.engine})…</Text>
       </View>
@@ -242,73 +252,68 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
 
   if (error) {
     return (
-      <View style={styles.placeholder} testID="supramark-diagram-error">
+      <View style={placeholderStyle} testID="supramark-diagram-error">
         <Text style={styles.errorText}>Diagram render error: {error}</Text>
       </View>
     );
   }
 
   if (diagram) {
-    const { svgWidth, svgHeight, ast } = diagram;
-
-    // Display size = the SVG's intrinsic width, capped by the host config and by
-    // the height budget; the *container* may narrow it further through the
-    // `maxWidth: '100%'` in styles.diagram.
-    // Declaring the intrinsic width (rather than `width: '100%'`) keeps
-    // shrink-wrapped parents — a chat bubble with only a max width — expanding,
-    // while the container cap stops the diagram from ever painting outside it.
-    // Window/screen dimensions are deliberately not consulted: they describe the
-    // host window, not the container the diagram is rendered into.
-    const hostCap =
-      typeof diagramConfig?.maxWidth === 'number' &&
-      Number.isFinite(diagramConfig.maxWidth) &&
-      diagramConfig.maxWidth > 0
-        ? diagramConfig.maxWidth
-        : Number.POSITIVE_INFINITY;
-    // Trim the width instead of clamping the height so the box keeps the SVG's
-    // exact aspect ratio (a clamped height letterboxes the drawing).
-    const heightLimitedWidth =
-      isPositiveFinite(svgWidth) && isPositiveFinite(svgHeight)
-        ? (MAX_DIAGRAM_HEIGHT * svgWidth) / svgHeight
-        : Number.POSITIVE_INFINITY;
-    // No usable intrinsic width (malformed SVG): fall back to the width measured
-    // on the previous layout, else a fixed width. Never `width: '100%'` — that
-    // resolves to 0 in a shrink-wrapped chain and would collapse the bubble.
-    const intrinsicWidth = isPositiveFinite(svgWidth)
-      ? svgWidth
-      : measuredWidth > 0
-        ? measuredWidth
-        : FALLBACK_DIAGRAM_WIDTH;
-    const declaredWidth = Math.min(intrinsicWidth, hostCap, heightLimitedWidth);
-    const aspectRatio =
-      isPositiveFinite(svgWidth) && isPositiveFinite(svgHeight)
-        ? svgWidth / svgHeight
-        : undefined;
-    // Yoga derives an `aspectRatio` height from the *declared* width, not from
-    // the width the container actually grants: the maxWidth clamp lands on the
-    // cross axis in a column parent (the chat bubble), leaving the box taller
-    // than the drawing and the surplus as blank space. onLayout reports the
-    // granted width, so the height is derived from it here instead. The width
-    // never depends on the height, so this settles in a single pass.
-    const grantedWidth =
-      measuredWidth > 0 ? Math.min(measuredWidth, declaredWidth) : declaredWidth;
-    const boxHeight = aspectRatio === undefined ? FALLBACK_DIAGRAM_HEIGHT : grantedWidth / aspectRatio;
-
+    const size = diagramBoxSize(diagram, measuredWidth, maxWidth, height);
     return (
       <View
-        style={[styles.diagram, { width: declaredWidth, height: boxHeight }]}
-        onLayout={handleLayout}
+        style={[styles.diagram, size, { alignSelf }]}
+        onLayout={height === undefined ? handleLayout : undefined}
         testID="supramark-diagram-svg"
       >
         <SvgAst
-          ast={ast}
-          override={{ width: '100%', height: '100%', preserveAspectRatio: 'xMidYMid meet' }}
+          ast={diagram.ast}
+          override={{ width: '100%', height: '100%', preserveAspectRatio }}
         />
       </View>
     );
   }
-
 };
+
+function diagramBoxSize(
+  { svgWidth, svgHeight }: CachedDiagramResult,
+  measuredWidth: number,
+  maxWidth = Number.POSITIVE_INFINITY,
+  height?: number
+) {
+  // Give shrink-wrapped chat bubbles a numeric width. The parent can still
+  // narrow it through maxWidth: '100%' on the diagram view.
+  const intrinsicWidth = isPositiveFinite(svgWidth)
+    ? svgWidth
+    : measuredWidth || FALLBACK_DIAGRAM_WIDTH;
+  const width = Math.min(intrinsicWidth, maxWidth);
+  if (height !== undefined) return { width, height };
+  if (!isPositiveFinite(svgWidth) || !isPositiveFinite(svgHeight)) {
+    return { width, height: FALLBACK_DIAGRAM_HEIGHT };
+  }
+
+  // In automatic layout, trim the width to stay within the height budget.
+  // Yoga can grant less width than declared, so derive height from onLayout.
+  const declaredWidth = Math.min(width, (MAX_DIAGRAM_HEIGHT * svgWidth) / svgHeight);
+  const grantedWidth = measuredWidth > 0 ? Math.min(measuredWidth, declaredWidth) : declaredWidth;
+  return { width: declaredWidth, height: grantedWidth / (svgWidth / svgHeight) };
+}
+
+// Yoga aligns the box relative to its parent. SVG independently aligns the
+// drawing inside the box when fitting its height leaves horizontal space.
+function diagramAlignment(align: SupramarkDiagramConfig['align']) {
+  if (align === 'left' || align === 'right') {
+    const left = align === 'left';
+    return {
+      alignSelf: left !== I18nManager.isRTL ? 'flex-start' : 'flex-end',
+      preserveAspectRatio: left ? 'xMinYMid meet' : 'xMaxYMid meet',
+    } as const;
+  }
+  return {
+    alignSelf: align === 'center' ? 'center' : undefined,
+    preserveAspectRatio: 'xMidYMid meet',
+  } as const;
+}
 
 /**
  * Compose render options from per-engine global defaults +
@@ -321,13 +326,12 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
  * - returns `undefined` when neither carries any options.
  */
 function buildRenderOptions(
-  engine: string,
   meta: SupramarkDiagramNode['meta'],
-  diagramConfig?: SupramarkDiagramConfig
+  engineConfig?: SupramarkDiagramEngineConfig,
+  defaultTimeoutMs?: number
 ): Record<string, unknown> | undefined {
   const base: Record<string, unknown> = {};
 
-  const engineConfig = diagramConfig?.engines?.[engine];
   if (engineConfig) {
     if (typeof engineConfig.server === 'string') {
       base.server = engineConfig.server;
@@ -347,11 +351,8 @@ function buildRenderOptions(
     }
   }
 
-  if (base.timeout === undefined) {
-    const fallback = diagramConfig?.defaultTimeoutMs;
-    if (typeof fallback === 'number' && fallback > 0 && Number.isFinite(fallback)) {
-      base.timeout = fallback;
-    }
+  if (base.timeout === undefined && isPositiveFinite(defaultTimeoutMs)) {
+    base.timeout = defaultTimeoutMs;
   }
 
   if (!meta) {
@@ -371,8 +372,8 @@ const FALLBACK_DIAGRAM_WIDTH = 300;
 const FALLBACK_DIAGRAM_HEIGHT = 300;
 
 /** True for a finite, positive number — the only values usable as a size. */
-function isPositiveFinite(value: number): boolean {
-  return Number.isFinite(value) && value > 0;
+function isPositiveFinite(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
 const styles = StyleSheet.create({
@@ -397,6 +398,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // Padding and borders would impose a minimum height on a small reserved box.
+  fixedPlaceholder: {
+    padding: 0,
+    borderWidth: 0,
+    overflow: 'hidden',
   },
   placeholderText: {
     fontSize: 12,

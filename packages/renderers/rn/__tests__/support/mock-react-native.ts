@@ -2,6 +2,7 @@ import { mock } from 'bun:test';
 
 /** Shared spy for assertions about the renderer's Linking fallback. */
 export const openUrlMock = mock(async (_url: string) => undefined);
+export const mockI18nManager = { isRTL: false };
 
 // react-native's JS entry contains Flow syntax (import typeof) that bun cannot load,
 // so tests always run against a mock. bun's mock.module registry is process-wide:
@@ -21,6 +22,7 @@ mock.module('react-native', () => ({
   TouchableOpacity: 'TouchableOpacity',
   Pressable: 'Pressable',
   ActivityIndicator: 'ActivityIndicator',
+  I18nManager: mockI18nManager,
   Platform: { OS: 'ios', select: (spec: Record<string, unknown>) => spec.ios ?? spec.default },
   // The selection layer attaches a root PanResponder; the mock only needs the
   // shape (`panHandlers`) since tests never drive touches.

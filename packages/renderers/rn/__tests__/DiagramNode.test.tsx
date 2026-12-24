@@ -2,17 +2,20 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import type { DiagramRenderResult, DiagramRenderService } from '@supramark/engines';
-import type { SupramarkDiagramNode, SupramarkSourceState } from '@supramark/core';
+import {
+  BUILT_IN_DIAGRAM_ENGINES,
+  type SupramarkDiagramNode,
+  type SupramarkSourceState,
+} from '@supramark/core';
 
-import './support/mock-react-native';
+import { mockI18nManager } from './support/mock-react-native';
+import './support/mock-renderer';
 
 // react-test-renderer requires explicitly enabling the act environment, otherwise effects won't flush synchronously.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
 
-// A controlled engine: DiagramNode calls createReactNativeDiagramEngine once
-// at module load time, so the mock engine is shared across tests; each test
-// observes calls and controls resolution via engineState.
+// Keep the injected engine independent of the renderer-wide mock used by Supramark.
 const engineState = {
   renderCalls: 0,
   pendingResolve: null as null | ((result: DiagramRenderResult) => void),
@@ -159,7 +162,8 @@ function hasTestId(renderer: ReactTestRenderer, testID: string): boolean {
 async function updateState(
   renderer: ReactTestRenderer,
   node: SupramarkDiagramNode,
-  state: SupramarkSourceState
+  state: SupramarkSourceState,
+  diagramConfig?: React.ComponentProps<typeof DiagramNode>['diagramConfig']
 ): Promise<void> {
   await act(async () => {
     renderer.update(
@@ -168,6 +172,7 @@ async function updateState(
         { value: state },
         React.createElement(DiagramNode, {
           node,
+          diagramConfig,
           diagramEngine: controlledDiagramEngine,
         })
       )
@@ -429,14 +434,12 @@ describe('DiagramNode streaming defer/render', () => {
   // width) still expands, and the container caps it through maxWidth:'100%';
   // the window/screen size takes no part. Dimensions is mocked at 375 wide —
   // none of the expectations below may depend on it. ---
-  function diagramBoxNode(renderer: ReactTestRenderer) {
-    return renderer.root.findAllByProps({
-      testID: 'supramark-diagram-svg',
-    })[0];
+  function diagramBoxNode(renderer: ReactTestRenderer, state = 'svg') {
+    return renderer.root.findByProps({ testID: `supramark-diagram-${state}` });
   }
 
-  function diagramBoxStyle(renderer: ReactTestRenderer): Record<string, unknown> {
-    const style = diagramBoxNode(renderer)?.props.style as
+  function diagramBoxStyle(renderer: ReactTestRenderer, state = 'svg'): Record<string, unknown> {
+    const style = diagramBoxNode(renderer, state).props.style as
       | Record<string, unknown>
       | Record<string, unknown>[];
     // StyleSheet.create is an identity mock, so the style array holds plain objects.
@@ -468,6 +471,153 @@ describe('DiagramNode streaming defer/render', () => {
     expect(style.maxWidth).toBe('100%');
     await unmount(renderer);
   });
+
+  test.each([...BUILT_IN_DIAGRAM_ENGINES, 'vegalite', 'custom'])(
+    'reserves the same height for %s while receiving, rendering and displaying the SVG',
+    async engine => {
+      const node = createDiagramNode(false, engine);
+      const config = { height: 240, maxWidth: 360, align: 'center' } as const;
+      const renderer = await renderWithState(node, 'streaming', config);
+      expect(diagramBoxStyle(renderer, 'receiving').height).toBe(240);
+      expect(engineState.renderCalls).toBe(0);
+
+      await updateState(renderer, node, 'complete', config);
+      expect(diagramBoxStyle(renderer, 'rendering').height).toBe(240);
+      await resolveEngine({ ...wideResult(), engine });
+
+      expect(diagramBoxStyle(renderer)).toMatchObject({
+        width: 360,
+        maxWidth: '100%',
+        height: 240,
+        alignSelf: 'center',
+      });
+      expect(renderer.root.findByType('SvgAst').props.override).toMatchObject({
+        width: '100%',
+        height: '100%',
+        preserveAspectRatio: 'xMidYMid meet',
+      });
+      expect(engineState.renderCalls).toBe(1);
+      await unmount(renderer);
+    }
+  );
+
+  test('aligns the box and the contained drawing without regenerating the SVG', async () => {
+    const node = createDiagramNode(true, 'd2');
+    const renderer = await renderWithState(node, 'complete', { height: 180 });
+    await resolveEngine(tallResult());
+    for (const [align, alignSelf, preserveAspectRatio] of [
+      ['left', 'flex-start', 'xMinYMid meet'],
+      ['center', 'center', 'xMidYMid meet'],
+      ['right', 'flex-end', 'xMaxYMid meet'],
+      [undefined, undefined, 'xMidYMid meet'],
+    ] as const) {
+      await updateState(renderer, node, 'complete', { height: 180, align });
+      expect(diagramBoxStyle(renderer).alignSelf).toBe(alignSelf);
+      expect(renderer.root.findByType('SvgAst').props.override.preserveAspectRatio).toBe(
+        preserveAspectRatio
+      );
+    }
+    expect(engineState.renderCalls).toBe(1);
+    await unmount(renderer);
+  });
+
+  test('allows alignment with automatic height and falls back for unknown alignment', async () => {
+    const node = createDiagramNode(true);
+    const renderer = await renderWithState(node, 'complete', { align: 'right', maxWidth: 350 });
+    expect(diagramBoxStyle(renderer, 'rendering')).toMatchObject({
+      alignSelf: 'flex-end',
+      maxWidth: 350,
+    });
+    await resolveEngine(wideResult());
+    await grantWidth(renderer, 250);
+    expect(diagramBoxStyle(renderer)).toMatchObject({ height: 125, alignSelf: 'flex-end' });
+    await updateState(renderer, node, 'complete', { align: 'invalid' as 'right' });
+    expect(diagramBoxStyle(renderer).alignSelf).toBeUndefined();
+    const svg = renderer.root.findByType('SvgAst');
+    expect(svg.props.override.preserveAspectRatio).toBe('xMidYMid meet');
+    await unmount(renderer);
+  });
+
+  test('uses physical left and right even when Yoga lays out in RTL', async () => {
+    const node = createDiagramNode(true);
+    const renderer = await renderWithState(node, 'complete');
+    const previous = mockI18nManager.isRTL;
+    try {
+      mockI18nManager.isRTL = true;
+      await resolveEngine(tallResult());
+      await updateState(renderer, node, 'complete', { height: 100, align: 'right' });
+      expect(diagramBoxStyle(renderer).alignSelf).toBe('flex-start');
+      const svg = renderer.root.findByType('SvgAst');
+      expect(svg.props.override.preserveAspectRatio).toBe('xMaxYMid meet');
+      await updateState(renderer, node, 'complete', { height: 100, align: 'left' });
+      expect(diagramBoxStyle(renderer).alignSelf).toBe('flex-end');
+      expect(svg.props.override.preserveAspectRatio).toBe('xMinYMid meet');
+    } finally {
+      mockI18nManager.isRTL = previous;
+      await unmount(renderer);
+    }
+  });
+
+  test('keeps even a small reserved height when an engine fails', async () => {
+    const renderer = await renderWithState(createDiagramNode(true), 'complete', { height: 8 });
+    await resolveEngine(failedResult());
+    // Yoga sizes a box to at least the sum of its vertical padding and borders.
+    expect(diagramBoxStyle(renderer, 'error')).toMatchObject({
+      height: 8,
+      padding: 0,
+      borderWidth: 0,
+      overflow: 'hidden',
+    });
+    expect(JSON.stringify(renderer.toJSON())).toContain('Render failed');
+    await unmount(renderer);
+  });
+
+  test('changes the box height without restarting an uncached render', async () => {
+    const node = createDiagramNode(true, 'd2');
+    const renderer = await renderWithState(node, 'complete', { height: 220 });
+    await updateState(renderer, node, 'complete', { height: 300 });
+    expect(engineState.renderCalls).toBe(1);
+    await resolveEngine(wideResult());
+    expect(diagramBoxStyle(renderer).height).toBe(300);
+    await updateState(renderer, node, 'complete', { height: 160 });
+    expect(diagramBoxStyle(renderer).height).toBe(160);
+    await updateState(renderer, node, 'complete');
+    await grantWidth(renderer, 250);
+    expect(diagramBoxStyle(renderer).height).toBe(125);
+    expect(engineState.renderCalls).toBe(1);
+    await unmount(renderer);
+  });
+
+  test('shares the cached SVG across different box heights, including tall diagrams', async () => {
+    const node = createDiagramNode(true);
+    const first = await renderWithState(node, 'complete', enabledCacheConfig);
+    await resolveEngine(tallResult());
+    expect(diagramBoxStyle(first)).toMatchObject({ width: 5, height: 500 });
+    await unmount(first);
+    const next = await renderWithState(node, 'complete', { ...enabledCacheConfig, height: 650 });
+    expect(diagramBoxStyle(next)).toMatchObject({ width: 100, height: 650 });
+    expect(engineState.renderCalls).toBe(1);
+    await unmount(next);
+  });
+
+  test('reserves height for SVGs without dimensions', async () => {
+    const renderer = await renderWithState(createDiagramNode(true), 'complete', { height: 180 });
+    await resolveEngine(sizelessResult());
+    expect(diagramBoxStyle(renderer)).toMatchObject({ width: 300, height: 180 });
+    await unmount(renderer);
+  });
+
+  test.each([0, -10, Number.NaN, Number.POSITIVE_INFINITY, '240' as unknown as number])(
+    'uses automatic layout for an invalid height of %s',
+    async height => {
+      const renderer = await renderWithState(createDiagramNode(true), 'complete', { height });
+      expect(diagramBoxStyle(renderer, 'rendering').height).toBeUndefined();
+      await resolveEngine(wideResult());
+      await grantWidth(renderer, 250);
+      expect(diagramBoxStyle(renderer).height).toBe(125);
+      await unmount(renderer);
+    }
+  );
 
   test('derives the box height from the width the container grants', async () => {
     const renderer = await renderWithState(createDiagramNode(true), 'complete');
