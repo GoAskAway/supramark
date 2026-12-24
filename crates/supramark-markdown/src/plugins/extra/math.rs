@@ -55,19 +55,25 @@ impl MathBlockScanner {
         (!body.trim().is_empty()).then_some(body)
     }
 
-    fn is_fence(state: &BlockState, line: usize) -> bool {
-        state.get_line(line).trim() == "$$"
+    fn valid_indent(state: &BlockState, line: usize) -> bool {
+        // Disabling indented code lifts the parser-wide limit. Math fences
+        // still accept at most three spaces relative to their container.
+        (0..state.md.max_indent.min(4)).contains(&state.line_indent(line))
+    }
+
+    fn opening_line<'a>(state: &'a BlockState) -> Option<&'a str> {
+        Self::valid_indent(state, state.line).then(|| state.get_line(state.line).trim())
     }
 }
 
 impl BlockRule for MathBlockScanner {
     fn check(state: &mut BlockState) -> Option<()> {
-        let line = state.get_line(state.line).trim();
+        let line = Self::opening_line(state)?;
         (line == "$$" || Self::single_line(line).is_some()).then_some(())
     }
 
     fn run(state: &mut BlockState) -> Option<(Node, usize)> {
-        let line = state.get_line(state.line).trim();
+        let line = Self::opening_line(state)?;
         if let Some(value) = Self::single_line(line) {
             return Some((
                 Node::new(MathBlock {
@@ -83,7 +89,10 @@ impl BlockRule for MathBlockScanner {
         let mut close = None;
         let mut next_line = state.line + 1;
         while next_line < state.line_max {
-            if Self::is_fence(state, next_line) {
+            if !state.is_empty(next_line) && state.line_indent(next_line) < 0 {
+                return None;
+            }
+            if Self::valid_indent(state, next_line) && state.get_line(next_line).trim() == "$$" {
                 close = Some(next_line);
                 break;
             }
@@ -180,5 +189,79 @@ mod tests {
             panic!("expected root")
         };
         assert!(matches!(children.as_slice(), [MathBlock { value, .. }] if value == "$$x$$"));
+    }
+
+    #[test]
+    fn indented_math_does_not_take_over_when_code_yields() {
+        use crate::{parse_with_options, ParseOptions};
+        let options = ParseOptions {
+            subsequent_indented_definitions: true,
+            ..Default::default()
+        };
+        let Root { children, .. } = parse_with_options("[ref]: /url\n    $$x$$", options) else {
+            panic!("expected root")
+        };
+        assert!(matches!(children.as_slice(), [Paragraph { .. }]));
+        let options = ParseOptions {
+            disable: vec!["codeIndented".into()],
+            ..Default::default()
+        };
+        let Root { children, .. } = parse_with_options("    $$x$$", options) else {
+            panic!("expected root")
+        };
+        assert!(matches!(children.as_slice(), [Paragraph { .. }]));
+    }
+
+    #[test]
+    fn closing_fence_respects_container_indent() {
+        let Root { children, .. } = parse("$$\na\n    $$\nb\n   $$") else {
+            panic!("expected root")
+        };
+        assert!(
+            matches!(children.as_slice(), [MathBlock { value, .. }] if value == "a\n    $$\nb")
+        );
+        let Root { children, .. } = parse("- $$\n  x\n$$") else {
+            panic!("expected root")
+        };
+        let List { children, .. } = &children[0] else {
+            panic!("expected list")
+        };
+        let ListItem { children, .. } = &children[0] else {
+            panic!("expected list item")
+        };
+        assert!(!children
+            .iter()
+            .any(|child| matches!(child, MathBlock { .. })));
+    }
+
+    #[test]
+    fn nested_single_line_math_keeps_source_span() {
+        for source in ["> $$π$$", "- $$π$$"] {
+            let Root { children, .. } = parse(source) else {
+                panic!("expected root")
+            };
+            let blocks = match &children[0] {
+                Blockquote { children, .. } => children,
+                List { children, .. } => {
+                    let ListItem { children, .. } = &children[0] else {
+                        panic!("expected list item")
+                    };
+                    children
+                }
+                _ => panic!("expected container"),
+            };
+            let [MathBlock {
+                value,
+                position: Some(span),
+            }] = blocks.as_slice()
+            else {
+                panic!("expected math block")
+            };
+            assert_eq!(value, "π");
+            assert_eq!(
+                &source[span.start.byte_offset..span.end.byte_offset],
+                "$$π$$"
+            );
+        }
     }
 }
