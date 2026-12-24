@@ -18,14 +18,16 @@ import './support/mock-renderer';
 // Keep the injected engine independent of the renderer-wide mock used by Supramark.
 const engineState = {
   renderCalls: 0,
+  lastRequest: undefined as Parameters<DiagramRenderService['render']>[0] | undefined,
   pendingResolve: null as null | ((result: DiagramRenderResult) => void),
 };
 
 // Inject a controlled engine through DiagramNode's renderer boundary instead of
 // replacing the engines package globally, keeping this test isolated from peers.
 const controlledDiagramEngine: DiagramRenderService = {
-  render: () => {
+  render: request => {
     engineState.renderCalls += 1;
+    engineState.lastRequest = request;
     return new Promise<DiagramRenderResult>(resolve => {
       engineState.pendingResolve = resolve;
     });
@@ -198,6 +200,7 @@ describe('DiagramNode streaming defer/render', () => {
   beforeEach(() => {
     clearReactNativeRendererCaches();
     engineState.renderCalls = 0;
+    engineState.lastRequest = undefined;
     engineState.pendingResolve = null;
   });
 
@@ -574,17 +577,43 @@ describe('DiagramNode streaming defer/render', () => {
 
   test('changes the box height without restarting an uncached render', async () => {
     const node = createDiagramNode(true, 'd2');
-    const renderer = await renderWithState(node, 'complete', { height: 220 });
-    await updateState(renderer, node, 'complete', { height: 300 });
+    const config = (height?: number) => ({ height, engines: { d2: { timeoutMs: 5000 } } });
+    const renderer = await renderWithState(node, 'complete', config(220));
+    await updateState(renderer, node, 'complete', config(300));
     expect(engineState.renderCalls).toBe(1);
     await resolveEngine(wideResult());
     expect(diagramBoxStyle(renderer).height).toBe(300);
-    await updateState(renderer, node, 'complete', { height: 160 });
+    await updateState(renderer, node, 'complete', config(160));
     expect(diagramBoxStyle(renderer).height).toBe(160);
-    await updateState(renderer, node, 'complete');
+    await updateState(renderer, node, 'complete', config());
     await grantWidth(renderer, 250);
     expect(diagramBoxStyle(renderer).height).toBe(125);
     expect(engineState.renderCalls).toBe(1);
+    await unmount(renderer);
+  });
+
+  test('keeps a finished SVG across equivalent options and rerenders for new engine inputs', async () => {
+    const node = createDiagramNode(true, 'd2', 'A -> B');
+    const config = (height: number, timeoutMs = 5000) => ({
+      height,
+      engines: { d2: { timeoutMs, cache: { enabled: false } } },
+    });
+    const renderer = await renderWithState(node, 'complete', config(200));
+    await resolveEngine(wideResult());
+    const svg = renderer.root.findByType('SvgAst');
+    await updateState(renderer, node, 'complete', { ...config(300), align: 'right' });
+    expect(hasTestId(renderer, 'supramark-diagram-rendering')).toBe(false);
+    expect(renderer.root.findByType('SvgAst')).toBe(svg);
+    expect(diagramBoxStyle(renderer)).toMatchObject({ height: 300, alignSelf: 'flex-end' });
+    expect(engineState.renderCalls).toBe(1);
+
+    await updateState(renderer, node, 'complete', config(300, 8000));
+    expect(engineState.renderCalls).toBe(2);
+    expect(engineState.lastRequest?.options?.timeout).toBe(8000);
+    await resolveEngine(wideResult());
+    await updateState(renderer, { ...node, code: 'B -> C' }, 'complete', config(300, 8000));
+    expect(engineState.renderCalls).toBe(3);
+    expect(engineState.lastRequest?.code).toBe('B -> C');
     await unmount(renderer);
   });
 

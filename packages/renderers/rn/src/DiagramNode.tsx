@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -109,7 +109,6 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   // Open fences remain in a receiving state while their source can still grow.
   const deferRender = shouldDeferDiagramRender(node, sourceState);
   const normalizedEngine = String(node.engine || '').toLowerCase();
-  // Display-only changes must not restart a pending or uncached engine render.
   const engineConfig = diagramConfig?.engines?.[node.engine];
   const defaultTimeoutMs = diagramConfig?.defaultTimeoutMs;
   const options = useMemo(
@@ -131,6 +130,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       `${getDiagramEngineId(diagramEngine)}\u0000${normalizedEngine}\u0000${node.code}\u0000${stableSerialize(options)}`,
     [diagramEngine, node.code, normalizedEngine, options]
   );
+  // Inline host configs can recreate equivalent options on every render.
+  // Use the key above to restart work and pass the original values to the engine.
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
+
   const [diagram, setDiagram] = useState<CachedDiagramResult | null>(() =>
     deferRender ? null : (diagramCache?.get(diagramCacheKey) ?? null)
   );
@@ -163,12 +169,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
 
     setDiagram(null);
 
+    const renderOptions = optionsRef.current;
     // Reject invalid XML inside the shared promise so no mount can restore a failed diagram.
     const renderDiagram = async (): Promise<CachedDiagramResult> => {
       const result: DiagramRenderResult = await diagramEngine.render({
         engine: normalizedEngine,
         code: node.code,
-        options,
+        options: renderOptions,
       });
 
       if (!result.success) {
@@ -210,15 +217,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [
-    deferRender,
-    node.code,
-    normalizedEngine,
-    options,
-    diagramCache,
-    diagramCacheKey,
-    diagramEngine,
-  ]);
+  }, [deferRender, node.code, normalizedEngine, diagramCache, diagramCacheKey, diagramEngine]);
 
   const height = isPositiveFinite(diagramConfig?.height) ? diagramConfig.height : undefined;
   const maxWidth = isPositiveFinite(diagramConfig?.maxWidth) ? diagramConfig.maxWidth : undefined;
