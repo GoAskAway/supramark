@@ -34,6 +34,7 @@ mock.module('react-native', () => ({
   },
   Linking: { openURL: openUrlMock },
   StyleSheet: {
+    flatten: (style: unknown) => Object.assign({}, ...[style].flat(Infinity)),
     create: (s: unknown) => s,
     // Match React Native's production overlay primitive so tests verify layout.
     absoluteFillObject: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
