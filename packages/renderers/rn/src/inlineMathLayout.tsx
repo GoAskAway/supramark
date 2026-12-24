@@ -20,7 +20,9 @@ function containsMath(node: SupramarkNode): boolean {
 // Inspect what the renderer emits: references, wiki links and image
 // fallbacks can draw text even when the AST contains no text node.
 function hasGlyphs(children: React.ReactNode, plan?: SupramarkSelectionPlan | null): boolean {
-  if (Array.isArray(children)) return children.some(child => hasGlyphs(child, plan));
+  if (Array.isArray(children)) {
+    return children.some((child: React.ReactNode) => hasGlyphs(child, plan));
+  }
   if (typeof children === 'string') return children.length > 0;
   if (typeof children === 'number') return true;
   if (!React.isValidElement<{ children?: React.ReactNode; node?: SupramarkNode }>(children))
