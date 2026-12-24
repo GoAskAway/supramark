@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Text, type TextStyle } from 'react-native';
+import { Text, View, type TextStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { getSvgViewBoxSize } from '@supramark/engines';
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
+import { MathLine, macMathLayout } from './inlineMathLayout';
 import { normalizeSvgLight } from './svgUtils';
 
-function buildMathRenderOptions(
-  displayMode: boolean,
-  timeoutMs?: number
-): Record<string, unknown> {
+function buildMathRenderOptions(displayMode: boolean, timeoutMs?: number): Record<string, unknown> {
   const options: Record<string, unknown> = { displayMode };
   if (typeof timeoutMs === 'number' && timeoutMs > 0 && Number.isFinite(timeoutMs)) {
     options.timeout = timeoutMs;
@@ -22,25 +20,40 @@ interface MathInlineProps {
   timeoutMs?: number;
 }
 
+interface InlineImage {
+  svg: string;
+  width: number;
+  height: number;
+  ascent?: number;
+  lineHeight?: number;
+}
+
+function fitToHeight(size: { width: number; height: number }, targetHeight: number) {
+  const scale = targetHeight / size.height;
+  return {
+    width: Math.max(1, Math.ceil(size.width * scale)),
+    height: Math.max(1, Math.ceil(targetHeight)),
+  };
+}
+
 const defaultDiagramEngine = createReactNativeDiagramEngine();
 
 export const MathInline: React.FC<MathInlineProps> = ({ value, textStyle, timeoutMs }) => {
-  const fontSize = textStyle?.fontSize ?? 16;
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
-  const [svg, setSvg] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const line = React.useContext(MathLine);
+  const useBaseline = line !== null;
+  const fontSize = line?.fontSize ?? textStyle?.fontSize ?? 16;
+  const [image, setImage] = useState<InlineImage | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setFailed(false);
-    setDimensions(null);
-    setSvg(null);
+    setImage(null);
 
-    defaultDiagramEngine.render({
-      engine: 'math',
-      code: value,
-      options: buildMathRenderOptions(false, timeoutMs),
-    })
+    defaultDiagramEngine
+      .render({
+        engine: 'math',
+        code: value,
+        options: buildMathRenderOptions(false, timeoutMs),
+      })
       .then(result => {
         if (cancelled) return;
         if (!result.success || result.format !== 'svg') {
@@ -53,25 +66,39 @@ export const MathInline: React.FC<MathInlineProps> = ({ value, textStyle, timeou
           throw new Error('Math SVG viewBox is missing');
         }
 
-        const targetHeight = fontSize * 1.2;
-        const scale = targetHeight / size.height;
-        setSvg(normalized);
-        setDimensions({
-          width: Math.max(1, Math.ceil(size.width * scale)),
-          height: Math.max(1, Math.ceil(targetHeight)),
-        });
+        const dimensions = useBaseline
+          ? macMathLayout(normalized, size, fontSize)
+          : fitToHeight(size, fontSize * 1.2);
+        setImage({ svg: normalized, ...dimensions });
       })
       .catch(() => {
-        if (cancelled) return;
-        setFailed(true);
+        // Keep the TeX fallback visible on engine or SVG errors.
+        if (!cancelled) setImage(null);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [value, fontSize, timeoutMs]);
+  }, [value, fontSize, timeoutMs, useBaseline]);
 
-  if (failed || !dimensions || !svg) {
+  React.useLayoutEffect(() => {
+    if (image?.lineHeight && line) return line.measure(image.lineHeight);
+  }, [line, image]);
+
+  return <InlineContent image={image} fontSize={fontSize} value={value} />;
+};
+
+function InlineContent({
+  image,
+  fontSize,
+  value,
+}: {
+  image: InlineImage | null;
+  fontSize: number;
+  value: string;
+}) {
+  const line = React.useContext(MathLine);
+  if (!image) {
     return (
       <Text
         style={{
@@ -88,11 +115,23 @@ export const MathInline: React.FC<MathInlineProps> = ({ value, textStyle, timeou
     );
   }
 
-  return (
-    <SvgXml
-      xml={svg}
-      width={dimensions.width}
-      height={dimensions.height}
-    />
-  );
-};
+  // Fabric anchors the bottom of the attachment at the baseline. Only
+  // the ascent belongs above it. Without text, Fabric has no font metrics
+  // for the baseline offset, so the attachment must contain its full depth.
+  if (image.ascent) {
+    return (
+      <View
+        collapsable={false}
+        style={{
+          width: image.width,
+          height: line?.hasText ? image.ascent : image.height,
+          overflow: 'visible',
+        }}
+      >
+        <SvgXml xml={image.svg} width={image.width} height={image.height} />
+      </View>
+    );
+  }
+
+  return <SvgXml xml={image.svg} width={image.width} height={image.height} />;
+}

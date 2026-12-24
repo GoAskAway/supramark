@@ -46,6 +46,7 @@ import {
 import { SelectionLink } from './SelectionLink';
 import { DiagramNode } from './DiagramNode';
 import { MathBlock } from './MathBlock';
+import { useInlineMathLine } from './inlineMathLayout';
 import { MathInline } from './MathInline';
 import { type SupramarkStyles, mergeStyles, darkThemeStyles } from './styles';
 import { ErrorBoundary, type ErrorInfo, ErrorDisplay } from './ErrorBoundary';
@@ -1168,12 +1169,13 @@ function SelectableTextBlock({
 }): RenderedNode {
   const model = useContext(SelectionPlanContext);
   const binding = model?.bindingFor(node);
+  const line = useInlineMathLine(node, style, children);
   if (binding === undefined) {
-    return <Text style={style}>{children}</Text>;
+    return <Text style={line.style}>{line.children}</Text>;
   }
   return (
-    <SelectableBlock nodeId={binding.nodeId} unitIds={binding.unitIds} style={style}>
-      {children}
+    <SelectableBlock nodeId={binding.nodeId} unitIds={binding.unitIds} style={line.style}>
+      {line.children}
     </SelectableBlock>
   );
 }
@@ -1207,17 +1209,25 @@ function ListItemLine({
 }): RenderedNode {
   const model = useContext(SelectionPlanContext);
   const binding = model?.bindingFor(node);
+  const line = useInlineMathLine(
+    node,
+    binding === undefined ? styles.paragraph : [styles.paragraph, styles.listItemText, { flex: 0 }],
+    children,
+    binding === undefined ? marker : ''
+  );
   if (binding === undefined) {
     return (
-      <Text style={styles.paragraph}>
+      <Text style={line.style}>
         {marker}
-        {children}
+        {line.children}
       </Text>
     );
   }
   return (
     <View style={styles.listItem}>
-      <Text style={styles.bullet}>{marker}</Text>
+      <Text style={line.lineHeight ? [styles.bullet, { lineHeight: line.lineHeight }] : styles.bullet}>
+        {marker}
+      </Text>
       <SelectableBlock
         nodeId={binding.nodeId}
         unitIds={binding.unitIds}
@@ -1225,9 +1235,9 @@ function ListItemLine({
         // uses a zero basis and can leave ancestors shorter than the wrapped text.
         // Shrink only at the available width limit; Text still owns typography.
         containerStyle={{ flexShrink: 1 }}
-        style={[styles.paragraph, styles.listItemText, { flex: 0 }]}
+        style={line.style}
       >
-        {children}
+        {line.children}
       </SelectableBlock>
     </View>
   );
@@ -1848,10 +1858,14 @@ function renderListItemBody(
     if (inlineBuf.length === 0) return;
     const prefix = markerPending ? marker : '';
     out.push(
-      <Text key={`li-${seq}`} style={styles.paragraph}>
-        {prefix}
+      <ListItemLine
+        key={`li-${seq}`}
+        node={{ type: 'paragraph', children: inlineBuf }}
+        marker={prefix}
+        styles={styles}
+      >
         {inlineBuf.map((n, i) => renderInlineNode({ node: n, key: i, styles, highlighted, config }))}
-      </Text>
+      </ListItemLine>
     );
     seq += 1;
     inlineBuf = [];
