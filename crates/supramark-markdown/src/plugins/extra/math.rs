@@ -58,7 +58,9 @@ impl MathBlockScanner {
     fn valid_indent(state: &BlockState, line: usize) -> bool {
         // Disabling indented code lifts the parser-wide limit. Math fences
         // still accept at most three spaces relative to their container.
-        (0..state.md.max_indent.min(4)).contains(&state.line_indent(line))
+        // A negative indent lets check() interrupt the list paragraph.
+        // The tokenizer exits the container before run() parses the block.
+        state.line_indent(line) < state.md.max_indent.min(4)
     }
 
     fn opening_line<'a>(state: &'a BlockState) -> Option<&'a str> {
@@ -210,6 +212,37 @@ mod tests {
             panic!("expected root")
         };
         assert!(matches!(children.as_slice(), [Paragraph { .. }]));
+    }
+
+    fn assert_math_after_list(formula: &str) {
+        for marker in ["- ", "1. "] {
+            let source = format!("{marker}item\n{formula}");
+            let Root { children, .. } = parse(&source) else {
+                panic!("expected root")
+            };
+            let [List { .. }, MathBlock {
+                value,
+                position: Some(span),
+            }] = children.as_slice()
+            else {
+                panic!("expected a list followed by display math for {source:?}")
+            };
+            assert_eq!(value, "x");
+            assert_eq!(
+                &source[span.start.byte_offset..span.end.byte_offset],
+                formula
+            );
+        }
+    }
+
+    #[test]
+    fn single_line_math_interrupts_list_without_blank_line() {
+        assert_math_after_list("$$x$$");
+    }
+
+    #[test]
+    fn multiline_math_interrupts_list_without_blank_line() {
+        assert_math_after_list("$$\nx\n$$");
     }
 
     #[test]
