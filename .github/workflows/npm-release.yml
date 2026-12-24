@@ -82,9 +82,144 @@ jobs:
           path: ${{ runner.temp }}/supramark-windows-native.tar.gz
           if-no-files-found: error
 
+  apple:
+    name: Build Apple npm inputs
+    needs: release-archive
+    if: needs.release-archive.outputs.run_id == ''
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Prepare Apple toolchains
+        run: |
+          brew install bison flex
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+
+      - name: Build iOS libraries
+        run: bash scripts/build-ios-npm-native.sh
+
+      - name: Build macOS libraries and assemble Apple XCFrameworks
+        run: bash scripts/build-macos-xcframeworks.sh
+
+      - name: Archive Apple package inputs
+        run: |
+          tar -czf "$RUNNER_TEMP/apple.tar.gz" \
+            crates/*/packages/react-native/{ios,macos}/Frameworks
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supramark-inputs-apple
+          path: ${{ runner.temp }}/apple.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  android:
+    name: Build Android npm inputs
+    needs: release-archive
+    if: needs.release-archive.outputs.run_id == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Graphviz build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison flex pkg-config
+
+      - name: Prepare Android toolchain
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build Android libraries
+        run: bash scripts/build-android-diagram-native.sh
+
+      - name: Archive Android package inputs
+        run: |
+          tar -czf "$RUNNER_TEMP/android.tar.gz" \
+            crates/*/packages/react-native/android/src/main/jniLibs \
+            crates/graphviz-anywhere/packages/react-native/android/src/main/jni/include/graphviz_api.h
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supramark-inputs-android
+          path: ${{ runner.temp }}/android.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  web:
+    name: Build Web and Wasm npm inputs
+    needs: release-archive
+    if: needs.release-archive.outputs.run_id == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - run: bun install --frozen-lockfile
+
+      - name: Install Graphviz build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison flex pkg-config
+
+      - run: rustup target add wasm32-unknown-unknown
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - uses: mymindstorm/setup-emsdk@v13
+        with:
+          version: latest
+
+      - name: Build Graphviz and Wasm packages
+        run: |
+          bash crates/graphviz-anywhere/scripts/build-wasm.sh
+          bun run --cwd crates/graphviz-anywhere/packages/web build
+          bun run build:wasm
+
+      - name: Archive Web and Wasm package inputs
+        run: |
+          tar -czf "$RUNNER_TEMP/web.tar.gz" \
+            crates/*/packages/web/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supramark-inputs-web
+          path: ${{ runner.temp }}/web.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
   pack:
-    name: Build and pack npm packages
-    needs: [release-archive, windows-native]
+    name: Pack and verify npm packages
+    needs: [release-archive, windows-native, apple, android, web]
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -114,38 +249,23 @@ jobs:
             echo "SUPRAMARK_NPM_RC=$candidate" >> "$GITHUB_ENV"
           fi
 
-      - name: Prepare native and Wasm toolchains
-        run: |
-          brew install bison flex
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
-          cargo install cargo-ndk --version 4.1.2 --locked
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-pack
-
-      - uses: mymindstorm/setup-emsdk@v13
-        with:
-          version: latest
-
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
       - name: Check Windows package staging
         run: bun test scripts/npm-release-windows.test.ts
 
-      - name: Build the npm package inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: supramark-inputs-*
+          path: ${{ runner.temp }}
+          merge-multiple: true
+
+      - name: Restore package inputs
         run: |
-          bash scripts/build-ios-npm-native.sh
-          bun run native:macos:build
-          bash scripts/build-android-diagram-native.sh
-          bash crates/graphviz-anywhere/scripts/build-wasm.sh
-          bun run --cwd crates/graphviz-anywhere/packages/web build
-          bun run build:wasm
+          for platform in apple android web; do
+            tar -xzf "$RUNNER_TEMP/$platform.tar.gz"
+          done
 
       - uses: actions/download-artifact@v4
         with:
