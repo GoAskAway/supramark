@@ -476,6 +476,13 @@ export function graphemeClusterStarts(text: string): number[] {
   const starts: number[] = [];
   if (text.length === 0) return starts;
 
+  // Only skip segmentation for a whole printable ASCII string. A following
+  // combining mark can still join the last character of an ASCII prefix.
+  if (!/[^\x20-\x7e]/.test(text)) {
+    for (let i = 0; i < text.length; i += 1) starts.push(i);
+    return starts;
+  }
+
   // Decode once: index -> code point, plus the UTF-16 offset each starts at.
   const cps: number[] = [];
   const offsets: number[] = [];
