@@ -2,6 +2,7 @@ use std::fmt;
 
 #[derive(Debug)]
 pub enum Error {
+    ResourceDenied,
     Io(std::io::Error),
     Parse {
         line: usize,
@@ -22,6 +23,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::ResourceDenied => write!(f, "PlantUML resource access denied"),
             Error::Io(e) => write!(f, "IO error: {e}"),
             Error::Parse {
                 line,

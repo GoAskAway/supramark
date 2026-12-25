@@ -10,6 +10,7 @@ mock.module('@supramark/engines/rn', () => ({
 // Fake bridge native module so import-time resolution yields a usable native.
 const bridgeCalls: string[] = [];
 const bridgeNative = {
+  renderRestricted: undefined as ((source: string) => Promise<string>) | undefined,
   render: async (source: string) => {
     bridgeCalls.push(`render:${source}`);
     return `<svg>${source}</svg>`;
@@ -24,7 +25,7 @@ mock.module('react-native', () => ({
   TurboModuleRegistry: { getEnforcing: () => undefined },
 }));
 
-const { resolveNative, getNativeVersion } = await import('../src/index');
+const { resolveNative, getNativeVersion, renderRestricted } = await import('../src/index');
 
 const turbo = { render: async () => 'turbo', getVersion: async () => 'turbo' };
 const bridge = { render: async () => 'bridge', getVersion: async () => 'bridge' };
@@ -62,4 +63,28 @@ describe('engine registration + delegation', () => {
   it('getNativeVersion delegates to the resolved native getVersion', async () => {
     expect(await getNativeVersion()).toBe('plantuml-bridge-1.0');
   });
+});
+
+it('never falls back to trusted rendering on an old native module', async () => {
+  const count = bridgeCalls.length;
+  await expect(renderRestricted('untrusted')).rejects.toThrow(/unavailable/);
+  expect(bridgeCalls).toHaveLength(count);
+});
+
+it('delegates restricted calls and propagates denials without trusted retries', async () => {
+  const count = bridgeCalls.length;
+  const denied = Object.assign(new Error('PlantUML resource access denied'), {
+    code: 'RESOURCE_DENIED',
+  });
+  bridgeNative.renderRestricted = async source => {
+    if (source === 'blocked') throw denied;
+    return `<svg>${source}</svg>`;
+  };
+  try {
+    expect(await renderRestricted('safe')).toBe('<svg>safe</svg>');
+    await expect(renderRestricted('blocked')).rejects.toBe(denied);
+    expect(bridgeCalls).toHaveLength(count);
+  } finally {
+    bridgeNative.renderRestricted = undefined;
+  }
 });

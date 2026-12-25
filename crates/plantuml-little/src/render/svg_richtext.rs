@@ -672,6 +672,13 @@ thread_local! {
 
 /// Fetch image from URL, cache it, and return its info.
 fn fetch_image_info(url: &str) -> Option<ImageInfo> {
+    // Never expose a trusted render's cached file to a restricted call.
+    if crate::resources::restricted() {
+        if let Some(bytes) = inline_png(url) {
+            return decode_image_bytes(&bytes);
+        }
+    }
+    crate::resources::require_host().ok()?;
     IMAGE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(entry) = cache.get(url) {
@@ -683,9 +690,13 @@ fn fetch_image_info(url: &str) -> Option<ImageInfo> {
     })
 }
 
-fn do_fetch_image(url: &str) -> Option<ImageInfo> {
+fn inline_png(url: &str) -> Option<Vec<u8>> {
     use base64::Engine;
+    let data = url.strip_prefix("data:image/png;base64,")?;
+    base64::engine::general_purpose::STANDARD.decode(data).ok()
+}
 
+fn do_fetch_image(url: &str) -> Option<ImageInfo> {
     if url.starts_with("http:") || url.starts_with("https:") {
         #[cfg(feature = "remote")]
         match ureq::get(url).call() {
@@ -704,10 +715,8 @@ fn do_fetch_image(url: &str) -> Option<ImageInfo> {
         }
     }
 
-    if let Some(b64) = url.strip_prefix("data:image/png;base64,") {
-        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-            return decode_image_bytes(&bytes);
-        }
+    if let Some(bytes) = inline_png(url) {
+        return decode_image_bytes(&bytes);
     }
 
     if let Ok(bytes) = std::fs::read(url) {

@@ -53,7 +53,7 @@ LIB="$REPO/target/debug/libsupramark_plantuml_native.a"
 echo "==> [2/3] Compiling JNI shared library"
 OUT="$(mktemp -d)"
 case "$(uname)" in
-  Darwin) SO="$OUT/libsupramark_plantuml_jni.dylib"; SHARED=(-dynamiclib); OSLIBS=(-framework CoreFoundation -framework Security);;
+  Darwin) SO="$OUT/libsupramark_plantuml_jni.dylib"; SHARED=(-dynamiclib); OSLIBS=(-lexpat -lz -lc++ -framework CoreFoundation -framework Security);;
   *)      SO="$OUT/libsupramark_plantuml_jni.so";    SHARED=(-shared);      OSLIBS=(-lm -lpthread -ldl);;
 esac
 clang "${SHARED[@]}" -fPIC -O0 -g \

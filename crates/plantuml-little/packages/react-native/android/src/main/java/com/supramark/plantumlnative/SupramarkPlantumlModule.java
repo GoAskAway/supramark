@@ -15,6 +15,7 @@ import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
 
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -26,6 +27,7 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
     private static final int ERR_PARSE      = 1;
     private static final int ERR_RENDER     = 2;
     private static final int ERR_NULL_INPUT = 3;
+    private static final int ERR_RESOURCE_DENIED = 4;
 
     private static final boolean NATIVE_AVAILABLE;
     static {
@@ -60,11 +62,20 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
         return NAME;
     }
 
-    private static native String nativeRender(String source, int[] statusOut);
+    private static native byte[] nativeRenderUtf8(byte[] source, int[] statusOut, boolean restricted);
     private static native String nativeGetVersion();
 
     @ReactMethod
     public void render(final String source, final Promise promise) {
+        renderSource(source, promise, false);
+    }
+
+    @ReactMethod
+    public void renderRestricted(final String source, final Promise promise) {
+        renderSource(source, promise, true);
+    }
+
+    private void renderSource(String source, Promise promise, boolean restricted) {
         if (!NATIVE_AVAILABLE) {
             promise.reject("NATIVE_UNAVAILABLE",
                 "libsupramark_plantuml_native.so or its Graphviz dependency " +
@@ -78,7 +89,12 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
         renderQueue.execute(() -> {
             try {
                 int[] status = new int[]{ ERR_RENDER };
-                String svg = nativeRender(source, status);
+                // JNI strings use modified UTF-8, which breaks supplementary characters.
+                byte[] svg = nativeRenderUtf8(source.getBytes(StandardCharsets.UTF_8), status, restricted);
+                if (status[0] == ERR_RESOURCE_DENIED) {
+                    promise.reject("RESOURCE_DENIED", "PlantUML resource access denied");
+                    return;
+                }
                 if (svg == null || status[0] != OK) {
                     String code;
                     switch (status[0]) {
@@ -90,7 +106,7 @@ public class SupramarkPlantumlModule extends ReactContextBaseJavaModule {
                     promise.reject(code, "supramark_plantuml_render returned " + status[0]);
                     return;
                 }
-                promise.resolve(svg);
+                promise.resolve(new String(svg, StandardCharsets.UTF_8));
             } catch (Throwable t) {
                 promise.reject("UNKNOWN", t.toString(), t);
             }

@@ -1,77 +1,43 @@
-/*
- * supramark_d2_jni.c — JNI bridge between Java SupramarkPlantumlModule
- * and the C ABI exported by libsupramark_plantuml_native.so.
- *
- * Function naming follows JNI mangling for class
- * com.supramark.plantumlnative.SupramarkPlantumlModule — static native methods
- * `nativeRender(String) -> String` and `nativeGetVersion() -> String`.
- */
-
+/* Pass standard UTF-8 bytes in both directions. JNI string functions
+ * use modified UTF-8, which is incompatible with Rust str. */
 #include <jni.h>
-#include <string.h>
-#include <stdlib.h>
-#include <android/log.h>
+#include <stdint.h>
 
 #include "supramark_plantuml.h"
 
-#define TAG "SupramarkPlantUMLJNI"
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
-
-JNIEXPORT jstring JNICALL
-Java_com_supramark_plantumlnative_SupramarkPlantumlModule_nativeRender(
-    JNIEnv *env, jclass cls, jstring jSource, jintArray jStatusOut)
+JNIEXPORT jbyteArray JNICALL
+Java_com_supramark_plantumlnative_SupramarkPlantumlModule_nativeRenderUtf8(
+    JNIEnv *env, jclass cls, jbyteArray source, jintArray statusOut, jboolean restricted)
 {
     (void)cls;
-    if (jSource == NULL) {
-        if (jStatusOut != NULL) {
-            jint err = SUPRAMARK_PLANTUML_ERR_NULL_INPUT;
-            (*env)->SetIntArrayRegion(env, jStatusOut, 0, 1, &err);
+    if (statusOut == NULL || (*env)->GetArrayLength(env, statusOut) < 1) return NULL;
+    if (source == NULL) {
+        jint status = SUPRAMARK_PLANTUML_ERR_NULL_INPUT;
+        (*env)->SetIntArrayRegion(env, statusOut, 0, 1, &status);
+        return NULL;
+    }
+
+    jsize len = (*env)->GetArrayLength(env, source);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, source, NULL);
+    if (bytes == NULL) return NULL; // JVM exception pending
+
+    uint8_t *out = NULL;
+    size_t outLen = 0;
+    jint status = restricted
+        ? supramark_plantuml_render_restricted((const char *)bytes, (size_t)len, &out, &outLen)
+        : supramark_plantuml_render((const char *)bytes, (size_t)len, &out, &outLen);
+    (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
+
+    if (outLen > INT32_MAX) status = SUPRAMARK_PLANTUML_ERR_RENDER;
+    (*env)->SetIntArrayRegion(env, statusOut, 0, 1, &status);
+    jbyteArray result = NULL;
+    if (status == SUPRAMARK_PLANTUML_OK) {
+        result = (*env)->NewByteArray(env, (jsize)outLen);
+        if (result != NULL) {
+            (*env)->SetByteArrayRegion(env, result, 0, (jsize)outLen, (const jbyte *)out);
         }
-        return NULL;
     }
-
-    const char *src = (*env)->GetStringUTFChars(env, jSource, NULL);
-    jsize       srcLen = (*env)->GetStringUTFLength(env, jSource);
-    if (src == NULL) {
-        if (jStatusOut != NULL) {
-            jint err = SUPRAMARK_PLANTUML_ERR_NULL_INPUT;
-            (*env)->SetIntArrayRegion(env, jStatusOut, 0, 1, &err);
-        }
-        return NULL;
-    }
-
-    uint8_t *outBuf = NULL;
-    size_t   outLen = 0;
-    int status = supramark_plantuml_render(src, (size_t)srcLen, &outBuf, &outLen);
-    (*env)->ReleaseStringUTFChars(env, jSource, src);
-
-    if (jStatusOut != NULL) {
-        jint s = status;
-        (*env)->SetIntArrayRegion(env, jStatusOut, 0, 1, &s);
-    }
-
-    if (status != SUPRAMARK_PLANTUML_OK) {
-        LOGE("supramark_plantuml_render returned %d", status);
-        return NULL;
-    }
-
-    // The buffer is UTF-8 but not NUL-terminated. NewStringUTF needs
-    // a C string; allocate a NUL-terminated copy.
-    char *cstr = (char *)malloc(outLen + 1);
-    if (cstr == NULL) {
-        supramark_plantuml_free(outBuf, outLen);
-        if (jStatusOut != NULL) {
-            jint err = SUPRAMARK_PLANTUML_ERR_RENDER;
-            (*env)->SetIntArrayRegion(env, jStatusOut, 0, 1, &err);
-        }
-        return NULL;
-    }
-    memcpy(cstr, outBuf, outLen);
-    cstr[outLen] = '\0';
-    supramark_plantuml_free(outBuf, outLen);
-
-    jstring result = (*env)->NewStringUTF(env, cstr);
-    free(cstr);
+    supramark_plantuml_free(out, outLen);
     return result;
 }
 

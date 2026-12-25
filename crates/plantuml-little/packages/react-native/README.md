@@ -5,7 +5,7 @@ source into SVG. iOS uses a static XCFramework, macOS uses a universal dylib,
 Android uses JNI with a `cargo ndk`-built `.so` per ABI, and Windows uses a
 C++/WinRT TurboModule linked against a Rust `cdylib` (`supramark_plantuml_native.dll`).
 
-This package side-registers a `d2` engine with `@supramark/engines/rn`
+This package side-registers a `plantuml` engine with `@supramark/engines/rn`
 on import.
 
 ## Usage
@@ -17,6 +17,35 @@ import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
 const engine = createReactNativeDiagramEngine();
 const svg = await engine.render('plantuml', 'a -> b -> c');
 ```
+
+### Untrusted Markdown
+
+On macOS, iOS, Android and Windows, call the named export for each untrusted
+diagram. Rebuild the app with the matching native binaries before enabling it.
+
+```ts
+import { renderRestricted } from '@goaskaway/supramark-plantuml-native-rn';
+
+const svg = await renderRestricted(source);
+```
+
+The registered engine and native `render(source)` retain trusted behavior.
+Route untrusted blocks directly to `renderRestricted` instead of passing them
+to the default engine. Each call has its own policy, including concurrent calls.
+Self-contained diagrams can use Unicode, titles, notes, control blocks,
+in-memory definitions and inline base64 PNGs.
+
+The Rust engine blocks diagram-directed file reads, existence checks, directory
+listing, archive extraction, writes, environment lookups and network requests.
+This covers `!include`, file-backed themes, standard library lookups, imports,
+JSON loading and external images, even when a trusted call cached the image.
+A blocked operation rejects with code `RESOURCE_DENIED` and message
+`PlantUML resource access denied`, without a path or partial SVG.
+An older native module without this method rejects the call. Never retry
+untrusted input with the trusted engine.
+
+This policy covers resource access during conversion. Hosts still control
+SVG display, link navigation, input size and execution budgets.
 
 ## Build prerequisites (monorepo dev)
 

@@ -11,6 +11,7 @@ import { TurboModuleRegistry } from 'react-native';
 export interface Spec extends TurboModule {
   /** PlantUML source → SVG markup (UTF-8 string). Rejects on parse/render error. */
   render(source: string): Promise<string>;
+  renderRestricted(source: string): Promise<string>;
   /** Static version string of the linked libsupramark_plantuml_native. */
   getVersion(): Promise<string>;
 }
