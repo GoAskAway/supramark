@@ -189,14 +189,14 @@ test('late native layout callbacks cannot override the latest position', async (
   await act(async () => tree.unmount());
 });
 
-async function finishDiagram() {
+async function finishDiagram(height = 80) {
   await act(async () => {
     engineState.pendingResolve!({
       success: true,
       engine: 'mermaid',
       id: 'demo',
       format: 'svg',
-      payload: '<svg viewBox="0 0 200 80"></svg>',
+      payload: `<svg viewBox="0 0 200 ${height}"></svg>`,
     });
   });
 }
@@ -289,6 +289,131 @@ test('returning to the original graph after an offscreen replacement starts a ne
     await act(async () => tree.update(<Supramark {...props} viewport={viewport} />));
     await finishDiagram();
     expect(svg()).toBe(0);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
+
+test('a moving quote remeasures its pending graph without a root or graph layout event', async () => {
+  const { tree, viewport, move, svg, box, measures } = await render(
+    1214,
+    true,
+    undefined,
+    quotedDiagram('a', 'b')
+  );
+  try {
+    await act(async () => viewport.update({ top: 1, bottom: 401 }));
+    expect(svg()).toBe(0);
+    const quote = box().parent!.parent!;
+    expect(quote.type).toBe('View');
+    const initial = measures();
+    move(34);
+    await act(async () => {
+      quote.props.onLayout?.();
+      quote.props.onLayout?.();
+    });
+    expect(svg()).toBe(1);
+    expect(measures()).toBe(initial + 1);
+    await act(async () => quote.props.onLayout?.());
+    expect(measures()).toBe(initial + 1);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
+
+test('a warm replacement measures the cached graph, never the previous height', async () => {
+  const viewport = createSupramarkViewport();
+  const config = { features: [], options: { cache: true } };
+  const graph = (name: string) => ({ ...ast, children: [{ ...ast.children[0], code: name }] });
+  const small = graph('warm small');
+  const tall = graph('warm tall');
+  const show = (root: SupramarkRootNode) => (
+    <Supramark markdown="" ast={root} viewport={viewport} config={config} />
+  );
+  const heights: number[] = [];
+  let tree!: ReactTestRenderer;
+  const calls = engineState.renderCalls;
+  viewport.update({ top: 0, bottom: 400 });
+  await act(async () => {
+    tree = create(show(small), {
+      createNodeMock: element => ({
+        measureLayout: (
+          _root: unknown,
+          ok: (x: number, y: number, w: number, h: number) => void
+        ) => {
+          const height = element.props.style[1].height;
+          heights.push(height);
+          ok(0, 0, 200, height);
+        },
+      }),
+    });
+  });
+  try {
+    await finishDiagram(80);
+    await act(async () => tree.update(show(tall)));
+    await finishDiagram(500);
+    expect(tree.root.findAllByType('SvgAst')).toHaveLength(1);
+    await act(async () => viewport.update({ top: 800, bottom: 1200 }));
+    heights.length = 0;
+    await act(async () => tree.update(show(small)));
+    expect(engineState.renderCalls - calls).toBe(2);
+    expect(heights).toEqual([80]);
+    expect(tree.root.findAllByType('SvgAst')).toHaveLength(0);
+    await act(async () => viewport.update({ top: 0, bottom: 400 }));
+    expect(tree.root.findAllByType('SvgAst')).toHaveLength(1);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
+
+test('layout notifications stay in the affected branch and detach on unmount', async () => {
+  const root = quotedDiagram('a', 'b');
+  root.children.unshift({ type: 'blockquote', children: [] });
+  const { tree, viewport, measures, svg } = await render(1200, false, undefined, root);
+  await act(async () => viewport.update({ top: 0, bottom: 400 }));
+  const quotes = tree.root
+    .findAllByType('View')
+    .filter(view => view.props.onLayout && !view.props.testID && view.props.collapsable !== false);
+  expect(quotes).toHaveLength(2);
+  const count = measures();
+  await act(async () => quotes[0].props.onLayout());
+  expect(measures()).toBe(count);
+  const notify = quotes[1].props.onLayout;
+  await act(async () => notify());
+  expect(measures()).toBe(count + 1);
+  expect(svg()).toBe(0);
+  await act(async () => tree.unmount());
+  await act(async () => notify());
+  expect(measures()).toBe(count + 1);
+});
+
+test('graphs inside opaque host layouts cannot stay hidden', async () => {
+  const viewport = createSupramarkViewport();
+  const root = {
+    ...ast,
+    children: [{ type: 'container', name: 'custom', params: '', children: ast.children }],
+  } as SupramarkRootNode;
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(
+      <Supramark
+        markdown=""
+        ast={root}
+        viewport={viewport}
+        containerRenderers={{ custom: ({ node, renderChildren }) => renderChildren(node.children) }}
+      />,
+      {
+        createNodeMock: () => ({
+          measureLayout: () => {
+            throw new Error('Host layout is not measurable');
+          },
+        }),
+      }
+    );
+  });
+  try {
+    await finishDiagram();
+    expect(tree.root.findAllByType('SvgAst')).toHaveLength(1);
   } finally {
     await act(async () => tree.unmount());
   }

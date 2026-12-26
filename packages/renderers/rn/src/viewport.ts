@@ -43,7 +43,7 @@ export function createSupramarkViewport(): SupramarkViewport {
 
 interface DocumentViewport {
   root: RefObject<View | null>;
-  measurements: Set<() => void>;
+  observe: (measure: () => void) => () => void;
   onLayout: () => void;
   viewport: SupramarkViewport;
 }
@@ -74,19 +74,39 @@ export function useDocumentViewport(viewport?: SupramarkViewport) {
       subscription.remove();
     };
   }, [viewport]);
-  return useMemo(() => {
-    if (!viewport || screenReader) return null;
-    const measurements = new Set<() => void>();
-    return {
-      root,
-      viewport,
-      measurements,
-      onLayout: () => {
-        // A nested box can move with its parent without receiving its own layout event.
-        for (const measure of measurements) measure();
-      },
-    };
-  }, [viewport, screenReader]);
+  return useMemo(
+    () => (viewport && !screenReader ? createScope(root, viewport) : null),
+    [viewport, screenReader]
+  );
+}
+
+// Each pending box observes just the containers on its path to the document root.
+function createScope(
+  root: DocumentViewport['root'],
+  viewport: SupramarkViewport,
+  parent?: DocumentViewport
+): DocumentViewport {
+  const measurements = new Set<() => void>();
+  return {
+    root,
+    viewport,
+    observe: measure => {
+      measurements.add(measure);
+      const detach = parent?.observe(measure);
+      return () => {
+        measurements.delete(measure);
+        detach?.();
+      };
+    },
+    onLayout: () => {
+      for (const measure of measurements) measure();
+    },
+  };
+}
+
+export function useBlockViewport() {
+  const parent = useContext(ViewportContext);
+  return useMemo(() => parent && createScope(parent.root, parent.viewport, parent), [parent]);
 }
 
 function observeBox(context: DocumentViewport, view: View, root: View, show: () => void) {
@@ -100,7 +120,6 @@ function observeBox(context: DocumentViewport, view: View, root: View, show: () 
   }
   function measure() {
     const request = ++version;
-    bounds = undefined;
     const fallback = () => {
       if (request === version) show();
     };
@@ -119,13 +138,21 @@ function observeBox(context: DocumentViewport, view: View, root: View, show: () 
     range = next;
     check();
   });
-  context.measurements.add(measure);
+  // Invalidate immediately, but combine notifications from the same layout pass.
+  function invalidate() {
+    bounds = undefined;
+    const request = ++version;
+    queueMicrotask(() => {
+      if (request === version) measure();
+    });
+  }
+  const detach = context.observe(invalidate);
   measure();
   return {
-    measure,
+    measure: invalidate,
     stop() {
       version++;
-      context.measurements.delete(measure);
+      detach();
       unsubscribe();
     },
   };

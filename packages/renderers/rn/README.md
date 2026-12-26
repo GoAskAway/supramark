@@ -129,4 +129,6 @@ For lists that open at the bottom, send the first range after initial positionin
 Until then, prepared diagrams reserve their normal boxes. The engine, cache,
 streaming and error states still run normally. Mounted diagrams stay mounted
 when scrolled away. Screen readers and failed layout measurements use eager
-mounting. Omit `viewport` for the default eager behavior.
+mounting. Diagrams inside custom container renderers also mount eagerly because
+the host controls their intermediate layout. Omit `viewport` for the default
+eager behavior.
