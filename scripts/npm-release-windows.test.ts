@@ -74,3 +74,13 @@ for (const [directory, info] of windowsNativePackages) {
     }
   });
 }
+
+test('PlantUML Windows import library covers the public C API', () => {
+  const root = path.join(repo, 'crates/plantuml-little');
+  const header = readFileSync(path.join(root, 'packages/native/include/supramark_plantuml.h'), 'utf8');
+  const build = readFileSync(path.join(root, 'scripts/build-windows.sh'), 'utf8');
+  const symbols = build.match(/^EXPORTS\r?\n([\s\S]*?)^DEF_EOF/m)?.[1].trim().split(/\s+/);
+  const functions = [...header.matchAll(/^[\w *]+\b(supramark_\w+)\s*\(/gm)].map(match => match[1]);
+  assert.ok(functions.length > 0);
+  assert.deepEqual(new Set(symbols), new Set(functions));
+});
