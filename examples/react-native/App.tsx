@@ -17,7 +17,7 @@
  * Look for `[<ENGINE>_SMOKE_*]` lines in logcat / xcode console.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   SafeAreaView,
   ScrollView,
@@ -29,7 +29,7 @@ import {
   NativeModules,
 } from 'react-native';
 
-import { Supramark, themeBackground } from '@supramark/rn';
+import { createSupramarkViewport, Supramark, themeBackground } from '@supramark/rn';
 import type { SupramarkConfig } from '@supramark/core';
 
 // Feature metadata — id/version is read off these for the FeatureConfig list.
@@ -129,6 +129,19 @@ const SMOKE_SPEC: Array<{ name: string; key: string; source: string }> = [
   },
 ];
 
+// The source preview above the document occupies part of the scroll content.
+function createDemoViewport() {
+  const viewport = createSupramarkViewport();
+  const layout = { offset: 0, height: 0, origin: undefined as number | undefined };
+  function update(change: Partial<typeof layout>) {
+    Object.assign(layout, change);
+    if (layout.origin === undefined || layout.height <= 0) return;
+    const top = layout.offset - layout.origin;
+    viewport.update({ top, bottom: top + layout.height });
+  }
+  return { viewport, update };
+}
+
 export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>('light');
@@ -139,6 +152,7 @@ export default function App() {
   );
   const activeDemo = activeId ? DEMOS.find((d) => d.id === activeId) ?? null : null;
 
+  const detail = useMemo(() => activeDemo ? createDemoViewport() : null, [activeDemo]);
   const isDark = theme === 'dark';
   const toggleTheme = () => setTheme(isDark ? 'light' : 'dark');
 
@@ -198,7 +212,7 @@ export default function App() {
   const themeButtonStyle = [styles.themeButton, isDark && { backgroundColor: '#21262d' }];
   const themeButtonTextStyle = [styles.themeButtonText, isDark && { color: '#58a6ff' }];
 
-  if (!activeDemo) {
+  if (!activeDemo || !detail) {
     return (
       <SafeAreaView style={containerStyle}>
         <View style={headerStyle}>
@@ -272,7 +286,12 @@ export default function App() {
 
   return (
     <SafeAreaView style={containerStyle}>
-      <ScrollView contentContainerStyle={detailContentStyle}>
+      <ScrollView
+        contentContainerStyle={detailContentStyle}
+        onLayout={({ nativeEvent }) => detail.update({ height: nativeEvent.layout.height })}
+        onScroll={({ nativeEvent }) => detail.update({ offset: nativeEvent.contentOffset.y })}
+        scrollEventThrottle={16}
+      >
         <View style={styles.detailHeader}>
           <TouchableOpacity onPress={() => setActiveId(null)} style={styles.backButton}>
             <Text style={[styles.backButtonText, isDark && { color: '#58a6ff' }]}>‹ Back</Text>
@@ -290,10 +309,14 @@ export default function App() {
           <Text style={sourceTextStyle}>{activeDemo.markdown}</Text>
         </View>
         <Text style={demoSectionTitleStyle}>Rendered output:</Text>
-        <View style={styles.renderBlock}>
+        <View
+          style={styles.renderBlock}
+          onLayout={({ nativeEvent }) => detail.update({ origin: nativeEvent.layout.y })}
+        >
           {/* The callback demonstrates that video playback belongs to the host app. */}
           <Supramark
             markdown={activeDemo.markdown}
+            viewport={detail.viewport}
             theme={theme}
             config={BASE_CONFIG}
             containerRenderers={{ video: renderVideoContainerRN }}

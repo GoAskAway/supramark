@@ -50,6 +50,7 @@ import { useInlineMathLine } from './inlineMathLayout';
 import { MathInline } from './MathInline';
 import { type SupramarkStyles, mergeStyles, darkThemeStyles } from './styles';
 import { ErrorBoundary, type ErrorInfo, ErrorDisplay } from './ErrorBoundary';
+import { ViewportContext, useDocumentViewport, type SupramarkViewport } from './viewport';
 import { SourceStateContext } from './SourceStateContext';
 import { VideoPressContext, type SupramarkVideoPressHandler } from './videoPressContext';
 import { CodeBlock, CodeCopyContext } from './CodeBlock';
@@ -300,6 +301,8 @@ export type SupramarkImagePressHandler = (event: SupramarkImagePressEvent) => vo
 const ImagePressContext = createContext<SupramarkImagePressHandler | undefined>(undefined);
 
 export interface SupramarkProps {
+  /** Opt into mounting diagrams near the visible portion of this document. */
+  viewport?: SupramarkViewport;
   /** Markdown source text */
   markdown: string;
   /** Pre-parsed AST (takes precedence over markdown) */
@@ -424,6 +427,7 @@ function parsePolicyKey(key: string): string[] {
 }
 
 export const Supramark: React.FC<SupramarkProps> = ({
+  viewport,
   markdown,
   ast,
   styles: customStyles,
@@ -442,6 +446,7 @@ export const Supramark: React.FC<SupramarkProps> = ({
   onCopyCode,
   copyButton,
 }) => {
+  const documentViewport = useDocumentViewport(viewport);
   // Global options.cache provides the least-specific cache default.
   const documentCachePolicy = useMemo(() => resolveDocumentCachePolicy(config), [config]);
   const documentCache = getRendererCache<ParsedDocument>(
@@ -764,16 +769,23 @@ export const Supramark: React.FC<SupramarkProps> = ({
   }
 
   const documentView = (
-    <View style={mergedStyles.root}>
-      {renderRootNodes(
-        parsedDocument.root.children,
-        mergedStyles,
-        parsedDocument.highlighted,
-        config,
-        onOpenHtmlPage,
-        mergedContainerRenderers
-      )}
-    </View>
+    <ViewportContext.Provider value={documentViewport}>
+      <View
+        ref={documentViewport?.root}
+        collapsable={documentViewport ? false : undefined}
+        onLayout={documentViewport?.onLayout}
+        style={mergedStyles.root}
+      >
+        {renderRootNodes(
+          parsedDocument.root.children,
+          mergedStyles,
+          parsedDocument.highlighted,
+          config,
+          onOpenHtmlPage,
+          mergedContainerRenderers
+        )}
+      </View>
+    </ViewportContext.Provider>
   );
 
   return (

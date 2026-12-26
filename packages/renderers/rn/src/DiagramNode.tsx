@@ -18,6 +18,7 @@ import { shouldDeferDiagramRender } from '@supramark/core';
 import { type DiagramRenderResult, type DiagramRenderService } from '@supramark/engines';
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
 import { normalizeSvg, normalizeSvgLight, stripRootSvgSize } from './svgUtils';
+import { useDiagramVisibility } from './viewport';
 import { SourceStateContext } from './SourceStateContext';
 import { getRendererCache, resolveDiagramCachePolicy, stableSerialize } from './renderCache';
 
@@ -147,7 +148,9 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   // first frame's box height.
   const [measuredWidth, setMeasuredWidth] = useState<number>(0);
 
+  const visibility = useDiagramVisibility(Boolean(diagram) && !error && !deferRender);
   const handleLayout = (event: LayoutChangeEvent) => {
+    visibility.onLayout?.();
     const next = Math.max(0, Math.floor(event.nativeEvent.layout.width));
     setMeasuredWidth((prev) => (prev === next ? prev : next));
   };
@@ -261,14 +264,17 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     const size = diagramBoxSize(diagram, measuredWidth, maxWidth, height);
     return (
       <View
+        ref={visibility.ref}
         style={[styles.diagram, size, { alignSelf }]}
-        onLayout={height === undefined ? handleLayout : undefined}
+        onLayout={height === undefined ? handleLayout : visibility.onLayout}
         testID="supramark-diagram-svg"
       >
-        <SvgAst
-          ast={diagram.ast}
-          override={{ width: '100%', height: '100%', preserveAspectRatio }}
-        />
+        {visibility.visible && (
+          <SvgAst
+            ast={diagram.ast}
+            override={{ width: '100%', height: '100%', preserveAspectRatio }}
+          />
+        )}
       </View>
     );
   }

@@ -4,6 +4,13 @@ import { mock } from 'bun:test';
 export const openUrlMock = mock(async (_url: string) => undefined);
 export const mockI18nManager = { isRTL: false };
 
+export const mockAccessibility = {
+  listeners: new Set<(enabled: boolean) => void>(),
+  setEnabled(enabled: boolean) {
+    for (const listener of this.listeners) listener(enabled);
+  },
+};
+
 // react-native's JS entry contains Flow syntax (import typeof) that bun cannot load,
 // so tests always run against a mock. bun's mock.module registry is process-wide:
 // when multiple test files each register their own mock, a later narrow surface
@@ -15,6 +22,13 @@ export const mockI18nManager = { isRTL: false };
 // String host components are rendered by react-test-renderer as host nodes,
 // which keeps testID-based assertions simple.
 mock.module('react-native', () => ({
+  AccessibilityInfo: {
+    isScreenReaderEnabled: async () => false,
+    addEventListener: (_event: string, listener: (enabled: boolean) => void) => {
+      mockAccessibility.listeners.add(listener);
+      return { remove: () => mockAccessibility.listeners.delete(listener) };
+    },
+  },
   View: 'View',
   Text: 'Text',
   Image: 'Image',
