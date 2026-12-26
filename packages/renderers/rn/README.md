@@ -86,3 +86,49 @@ The callback receives the engine's `code`, `message` and optional `details` in
 `error`. Failures without a structured error, including invalid SVG, use
 `render_error`. Omit the callback to keep the built-in diagnostic.
 Document-level errors still use `errorFallback`.
+
+## Defer offscreen diagram mounting
+
+Pass a stable `viewport` to each Markdown document to delay SVG mounting until
+the diagram is within one viewport height above or below the visible area.
+The host owns scrolling. It must send the initial visible bounds and update
+them on scroll, resize and changes to the document's position in the list.
+Use layout points relative to the top of the Markdown root. A negative
+`top` is valid. Both bounds must be finite and `bottom` must exceed `top`.
+
+```tsx
+import { useRef, useState } from 'react';
+import { ScrollView } from 'react-native';
+import { createSupramarkViewport, Supramark } from '@goaskaway/supramark-rn';
+
+// The document starts at the top of this scroll view.
+export function Article({ markdown }: { markdown: string }) {
+  const [viewport] = useState(createSupramarkViewport);
+  const offset = useRef(0);
+
+  function sync(top: number, height: number) {
+    offset.current = top;
+    if (height > 0) viewport.update({ top, bottom: top + height });
+  }
+
+  return (
+    <ScrollView
+      onLayout={({ nativeEvent }) => sync(offset.current, nativeEvent.layout.height)}
+      onScroll={({ nativeEvent }) => sync(nativeEvent.contentOffset.y, nativeEvent.layoutMeasurement.height)}
+      scrollEventThrottle={16}
+    >
+      <Supramark markdown={markdown} viewport={viewport} />
+    </ScrollView>
+  );
+}
+```
+
+For a row starting at `documentY`, use `top = scrollY - documentY`. Give each
+row its own controller and remount it when the document identity changes.
+For lists that open at the bottom, send the first range after initial positioning.
+Until then, prepared diagrams reserve their normal boxes. The engine, cache,
+streaming and error states still run normally. Mounted diagrams stay mounted
+when scrolled away. Screen readers and failed layout measurements use eager
+mounting. Diagrams inside custom container renderers also mount eagerly because
+the host controls their intermediate layout. Omit `viewport` for the default
+eager behavior.

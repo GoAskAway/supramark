@@ -51,6 +51,12 @@ import { useInlineMathLine } from './inlineMathLayout';
 import { MathInline } from './MathInline';
 import { type SupramarkStyles, mergeStyles, darkThemeStyles } from './styles';
 import { ErrorBoundary, type ErrorInfo, ErrorDisplay } from './ErrorBoundary';
+import {
+  ViewportContext,
+  useBlockViewport,
+  useDocumentViewport,
+  type SupramarkViewport,
+} from './viewport';
 import { SourceStateContext } from './SourceStateContext';
 import { VideoPressContext, type SupramarkVideoPressHandler } from './videoPressContext';
 import { CodeBlock, CodeCopyContext } from './CodeBlock';
@@ -301,6 +307,8 @@ export type SupramarkImagePressHandler = (event: SupramarkImagePressEvent) => vo
 const ImagePressContext = createContext<SupramarkImagePressHandler | undefined>(undefined);
 
 export interface SupramarkProps {
+  /** Opt into mounting diagrams near the visible portion of this document. */
+  viewport?: SupramarkViewport;
   /** Markdown source text */
   markdown: string;
   /** Pre-parsed AST (takes precedence over markdown) */
@@ -427,6 +435,7 @@ function parsePolicyKey(key: string): string[] {
 }
 
 export const Supramark: React.FC<SupramarkProps> = ({
+  viewport,
   markdown,
   ast,
   styles: customStyles,
@@ -446,6 +455,7 @@ export const Supramark: React.FC<SupramarkProps> = ({
   onCopyCode,
   copyButton,
 }) => {
+  const documentViewport = useDocumentViewport(viewport);
   // Global options.cache provides the least-specific cache default.
   const documentCachePolicy = useMemo(() => resolveDocumentCachePolicy(config), [config]);
   const documentCache = getRendererCache<ParsedDocument>(
@@ -747,6 +757,12 @@ export const Supramark: React.FC<SupramarkProps> = ({
     [onCopyCode, copyButton]
   );
 
+  // An ancestor can move without changing the root size or a diagram's local frame.
+  // Recheck pending boxes after the new document or layout inputs commit.
+  React.useLayoutEffect(() => {
+    documentViewport?.onLayout();
+  }, [documentViewport, parsedDocument, mergedStyles, config, mergedContainerRenderers]);
+
   // Parse-error fallback: show the error info or the raw markdown
   if (parseError) {
     if (errorFallback) {
@@ -768,18 +784,25 @@ export const Supramark: React.FC<SupramarkProps> = ({
   }
 
   const documentView = (
-    <View style={mergedStyles.root}>
-      <DiagramErrorContext.Provider value={diagramErrorFallback}>
-        {renderRootNodes(
-          parsedDocument.root.children,
-          mergedStyles,
-          parsedDocument.highlighted,
-          config,
-          onOpenHtmlPage,
-          mergedContainerRenderers
-        )}
-      </DiagramErrorContext.Provider>
-    </View>
+    <ViewportContext.Provider value={documentViewport}>
+      <View
+        ref={documentViewport?.root}
+        collapsable={documentViewport ? false : undefined}
+        onLayout={documentViewport?.onLayout}
+        style={mergedStyles.root}
+      >
+        <DiagramErrorContext.Provider value={diagramErrorFallback}>
+          {renderRootNodes(
+            parsedDocument.root.children,
+            mergedStyles,
+            parsedDocument.highlighted,
+            config,
+            onOpenHtmlPage,
+            mergedContainerRenderers
+          )}
+        </DiagramErrorContext.Provider>
+      </View>
+    </ViewportContext.Provider>
   );
 
   return (
@@ -1250,6 +1273,18 @@ function ListItemLine({
   );
 }
 
+function BlockView({
+  children,
+  style,
+}: Pick<React.ComponentProps<typeof View>, 'children' | 'style'>) {
+  const scope = useBlockViewport();
+  return (
+    <View style={style} onLayout={scope?.onLayout}>
+      <ViewportContext.Provider value={scope}>{children}</ViewportContext.Provider>
+    </View>
+  );
+}
+
 function renderNode(
   node: SupramarkNode,
   key: number,
@@ -1307,7 +1342,7 @@ function renderNode(
       const list = node;
       const startIndex = list.start ?? 1;
       return (
-        <View key={key} style={styles.list}>
+        <BlockView key={key} style={styles.list}>
           {list.children.map((item, index) =>
             renderNode(
               item,
@@ -1320,7 +1355,7 @@ function renderNode(
               list.ordered ? `${startIndex + index}.` : '•'
             )
           )}
-        </View>
+        </BlockView>
       );
     }
     case 'list_item': {
@@ -1355,7 +1390,7 @@ function renderNode(
       // and nested list don't fall through to null. Column layout keeps <Text>
       // children stretching to full width (width-safe, unlike row + flex:1).
       return (
-        <View key={key} style={styles.listItemBlock}>
+        <BlockView key={key} style={styles.listItemBlock}>
           {renderListItemBody(
             item.children,
             marker,
@@ -1365,7 +1400,7 @@ function renderNode(
             onOpenHtmlPage,
             containerRenderers
           )}
-        </View>
+        </BlockView>
       );
     }
     case 'diagram': {
@@ -1395,7 +1430,7 @@ function renderNode(
 
       // Check whether a custom renderer is registered
       if (containerRenderers && containerRenderers[containerName]) {
-        return containerRenderers[containerName]({
+        const content = containerRenderers[containerName]({
           node: container,
           key,
           styles,
@@ -1424,6 +1459,12 @@ function renderNode(
               )
             ),
         });
+        // A host renderer can move descendants inside views we cannot observe.
+        return (
+          <ViewportContext.Provider key={key} value={null}>
+            {content}
+          </ViewportContext.Provider>
+        );
       }
 
       // Built-in handling: map type
@@ -1485,14 +1526,14 @@ function renderNode(
 
         if (!isFeatureGroupEnabled(config, ['@supramark/feature-admonition'])) {
           return (
-            <View key={key} style={admonitionContainerStyle}>
+            <BlockView key={key} style={admonitionContainerStyle}>
               {title ? (
                 <SelectableTextBlock node={container} style={styles.paragraph}>
                   {title}
                 </SelectableTextBlock>
               ) : null}
               {renderAdmonitionContent()}
-            </View>
+            </BlockView>
           );
         }
 
@@ -1501,33 +1542,33 @@ function renderNode(
         if (Array.isArray(adOptions.kinds) && adOptions.kinds.length > 0) {
           if (!adOptions.kinds.includes(kind)) {
             return (
-              <View key={key} style={admonitionContainerStyle}>
+              <BlockView key={key} style={admonitionContainerStyle}>
                 {title ? (
                   <SelectableTextBlock node={container} style={styles.paragraph}>
                     {title}
                   </SelectableTextBlock>
                 ) : null}
                 {renderAdmonitionContent()}
-              </View>
+              </BlockView>
             );
           }
         }
 
         return (
-          <View key={key} style={admonitionContainerStyle}>
+          <BlockView key={key} style={admonitionContainerStyle}>
             {title ? (
               <SelectableTextBlock node={container} style={[styles.paragraph, { fontWeight: '600' }]}>
                 {title}
               </SelectableTextBlock>
             ) : null}
             {renderAdmonitionContent()}
-          </View>
+          </BlockView>
         );
       }
 
       // Default: render as a generic container block
       return (
-        <View key={key} style={blockContainerStyle}>
+        <BlockView key={key} style={blockContainerStyle}>
           {container.params && (
             <SelectableTextBlock node={container} style={{ fontWeight: '600', lineHeight: 20 }}>
               {container.name}: {container.params}
@@ -1544,7 +1585,7 @@ function renderNode(
               containerRenderers
             )
           )}
-        </View>
+        </BlockView>
       );
     }
     case 'definition_list': {
@@ -1561,13 +1602,13 @@ function renderNode(
       if (!isFeatureGroupEnabled(config, ['@supramark/feature-definition-list'])) {
         // When disabled, degrade the definition list to a plain list style
         return (
-          <View key={key} style={styles.list}>
+          <BlockView key={key} style={styles.list}>
             {list.children.map((item, index) => {
               const defItem = item;
               const terms = getDefinitionTerms(defItem);
               const descriptions = getDefinitionDescriptions(defItem);
               return (
-                <View key={index} style={defItemStyle}>
+                <BlockView key={index} style={defItemStyle}>
                   {terms.map((term, termIndex) => (
                     <SelectableTextBlock
                       key={`term-${termIndex}`}
@@ -1578,7 +1619,7 @@ function renderNode(
                     </SelectableTextBlock>
                   ))}
                   {descriptions.map((description, descriptionIndex) => (
-                    <View key={`description-${descriptionIndex}`} style={defDescriptionStyle}>
+                    <BlockView key={`description-${descriptionIndex}`} style={defDescriptionStyle}>
                       {description.children.map((child, childIndex) =>
                         renderNode(
                           child,
@@ -1590,22 +1631,22 @@ function renderNode(
                           containerRenderers
                         )
                       )}
-                    </View>
+                    </BlockView>
                   ))}
-                </View>
+                </BlockView>
               );
             })}
-          </View>
+          </BlockView>
         );
       }
       return (
-        <View key={key} style={styles.list}>
+        <BlockView key={key} style={styles.list}>
           {list.children.map((item, index) => {
             const defItem = item;
             const terms = getDefinitionTerms(defItem);
             const descriptions = getDefinitionDescriptions(defItem);
             return (
-              <View key={index} style={defItemStyle}>
+              <BlockView key={index} style={defItemStyle}>
                 {terms.map((term, termIndex) => (
                   <SelectableTextBlock
                     key={`term-${termIndex}`}
@@ -1616,7 +1657,7 @@ function renderNode(
                   </SelectableTextBlock>
                 ))}
                 {descriptions.map((description, idx) => (
-                  <View key={idx} style={defDescriptionStyle}>
+                  <BlockView key={idx} style={defDescriptionStyle}>
                     {description.children.map((child, childIndex) =>
                       renderNode(
                         child,
@@ -1629,12 +1670,12 @@ function renderNode(
                       )
                     )}
                     {isCompact ? null : <Text style={styles.paragraph}>{'\n'}</Text>}
-                  </View>
+                  </BlockView>
                 ))}
-              </View>
+              </BlockView>
             );
           })}
-        </View>
+        </BlockView>
       );
     }
     case 'footnote_definition': {
@@ -1660,16 +1701,16 @@ function renderNode(
         // the [n] bullet. Use the same View/gap wrapper as the enabled branch so
         // an image-only paragraph does not place a View under <Text> (RN invariant).
         return (
-          <View key={key} style={styles.listItem}>
-            <View style={[styles.listItemText, { gap: 8 }]}>{renderFootnoteContent()}</View>
-          </View>
+          <BlockView key={key} style={styles.listItem}>
+            <BlockView style={[styles.listItemText, { gap: 8 }]}>{renderFootnoteContent()}</BlockView>
+          </BlockView>
         );
       }
       return (
-        <View key={key} style={styles.listItem}>
+        <BlockView key={key} style={styles.listItem}>
           <Text style={styles.bullet}>[{def.index}]</Text>
-          <View style={[styles.listItemText, { gap: 8 }]}>{renderFootnoteContent()}</View>
-        </View>
+          <BlockView style={[styles.listItemText, { gap: 8 }]}>{renderFootnoteContent()}</BlockView>
+        </BlockView>
       );
     }
     case 'table': {
@@ -1730,7 +1771,7 @@ function renderNode(
     case 'blockquote': {
       const quote = node;
       return (
-        <View key={key} style={styles.blockquote}>
+        <BlockView key={key} style={styles.blockquote}>
           {quote.children.map((child, i) =>
             renderNode(
               child,
@@ -1742,7 +1783,7 @@ function renderNode(
               containerRenderers
             )
           )}
-        </View>
+        </BlockView>
       );
     }
     case 'thematic_break': {
@@ -1912,7 +1953,7 @@ function renderListItemBody(
     // the marker, then render via renderNode.
     flushInline();
     out.push(
-      <View key={`li-${seq}`} style={styles.listItemIndent}>
+      <BlockView key={`li-${seq}`} style={styles.listItemIndent}>
         {renderNode(
           child,
           0,
@@ -1922,7 +1963,7 @@ function renderListItemBody(
           onOpenHtmlPage,
           containerRenderers
         )}
-      </View>
+      </BlockView>
     );
     seq += 1;
   }

@@ -9,3 +9,4 @@ export { clearSupramarkRenderCache } from './renderCache';
 
 // Hosts mount the toolbar over their actual visible message viewport.
 export { SelectionToolbarHost, type SelectionToolbarHostHandle } from '@supramark/rn-selection';
+export { createSupramarkViewport, type SupramarkViewport } from './viewport';

@@ -19,6 +19,7 @@ import type { DiagramErrorInfo, DiagramRenderResult, DiagramRenderService } from
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
 import { normalizeSvg, normalizeSvgLight, stripRootSvgSize } from './svgUtils';
 import { DiagramErrorContext } from './diagramErrorContext';
+import { useDiagramVisibility } from './viewport';
 import { SourceStateContext } from './SourceStateContext';
 import { getRendererCache, resolveDiagramCachePolicy, stableSerialize } from './renderCache';
 
@@ -51,13 +52,14 @@ class DiagramRenderError extends Error {
 }
 
 interface CachedDiagramResult {
+  key: string;
   ast: ReturnType<typeof parseDecodedSvg>;
   svgWidth: number;
   svgHeight: number;
   sourceLength: number;
 }
 
-function prepareDiagram(svg: string): CachedDiagramResult {
+function prepareDiagram(svg: string, key: string): CachedDiagramResult {
   const viewBoxMatch = svg.match(/viewBox="([^"]+)"/);
   const widthAttrMatch = svg.match(/<svg[^>]*\bwidth="([^"]+)"/);
   const heightAttrMatch = svg.match(/<svg[^>]*\bheight="([^"]+)"/);
@@ -87,7 +89,7 @@ function prepareDiagram(svg: string): CachedDiagramResult {
   scalableSvg = stripRootSvgSize(scalableSvg);
 
   try {
-    return { ast: parseDecodedSvg(scalableSvg), svgWidth, svgHeight, sourceLength: svg.length };
+    return { key, ast: parseDecodedSvg(scalableSvg), svgWidth, svgHeight, sourceLength: svg.length };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     throw new Error(`SVG parsing failed: ${message}`);
@@ -149,9 +151,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     optionsRef.current = options;
   }, [options]);
 
-  const [diagram, setDiagram] = useState<CachedDiagramResult | null>(() =>
+  const [prepared, setPrepared] = useState<CachedDiagramResult | null>(() =>
     deferRender ? null : (diagramCache?.get(diagramCacheKey) ?? null)
   );
+  // The effect still holds the previous result on the first render after a key change.
+  // Use the new graph's cached size immediately, or wait for its own result.
+  const diagram =
+    prepared && prepared.key !== diagramCacheKey ? diagramCache?.get(diagramCacheKey) : prepared;
   const [failure, setFailure] = useState<{
     key: string;
     message: string;
@@ -165,7 +171,11 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   // first frame's box height.
   const [measuredWidth, setMeasuredWidth] = useState<number>(0);
 
+  const visibility = useDiagramVisibility(
+    diagram && !error && !deferRender ? diagram.key : null
+  );
   const handleLayout = (event: LayoutChangeEvent) => {
+    visibility.onLayout?.();
     const next = Math.max(0, Math.floor(event.nativeEvent.layout.width));
     setMeasuredWidth((prev) => (prev === next ? prev : next));
   };
@@ -173,7 +183,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   useEffect(() => {
     if (deferRender) {
       setFailure(null);
-      setDiagram(null);
+      setPrepared(null);
       return;
     }
 
@@ -181,11 +191,11 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     setFailure(null);
     const cached = diagramCache?.get(diagramCacheKey);
     if (cached) {
-      setDiagram(cached);
+      setPrepared(cached);
       return;
     }
 
-    setDiagram(null);
+    setPrepared(null);
 
     const renderOptions = optionsRef.current;
     // Reject invalid XML inside the shared promise so no mount can restore a failed diagram.
@@ -213,7 +223,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       if (!normalized.trim()) {
         throw new Error(`Empty SVG from ${normalizedEngine}`);
       }
-      return prepareDiagram(normalized);
+      return prepareDiagram(normalized, diagramCacheKey);
     };
 
     const renderPromise = diagramCache
@@ -223,7 +233,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     renderPromise
       .then(result => {
         if (cancelled) return;
-        setDiagram(result);
+        setPrepared(result);
       })
       .catch(err => {
         if (cancelled) return;
@@ -288,14 +298,17 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
     const size = diagramBoxSize(diagram, measuredWidth, maxWidth, height);
     return (
       <View
+        ref={visibility.ref}
         style={[styles.diagram, size, { alignSelf }]}
-        onLayout={height === undefined ? handleLayout : undefined}
+        onLayout={height === undefined ? handleLayout : visibility.onLayout}
         testID="supramark-diagram-svg"
       >
-        <SvgAst
-          ast={diagram.ast}
-          override={{ width: '100%', height: '100%', preserveAspectRatio }}
-        />
+        {visibility.visible && (
+          <SvgAst
+            ast={diagram.ast}
+            override={{ width: '100%', height: '100%', preserveAspectRatio }}
+          />
+        )}
       </View>
     );
   }
