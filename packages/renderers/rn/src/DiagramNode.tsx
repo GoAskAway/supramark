@@ -15,9 +15,10 @@ import type {
   SupramarkDiagramEngineConfig,
 } from '@supramark/core';
 import { shouldDeferDiagramRender } from '@supramark/core';
-import { type DiagramRenderResult, type DiagramRenderService } from '@supramark/engines';
+import type { DiagramErrorInfo, DiagramRenderResult, DiagramRenderService } from '@supramark/engines';
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
 import { normalizeSvg, normalizeSvgLight, stripRootSvgSize } from './svgUtils';
+import { DiagramErrorContext } from './diagramErrorContext';
 import { useDiagramVisibility } from './viewport';
 import { SourceStateContext } from './SourceStateContext';
 import { getRendererCache, resolveDiagramCachePolicy, stableSerialize } from './renderCache';
@@ -39,6 +40,16 @@ export interface DiagramNodeProps {
 }
 
 const defaultDiagramEngine = createReactNativeDiagramEngine();
+
+// Keep the original diagnostic for the default UI without flattening the host error.
+class DiagramRenderError extends Error {
+  constructor(
+    readonly info: DiagramErrorInfo,
+    payload: string
+  ) {
+    super(`${info.message}: ${info.details || payload}`);
+  }
+}
 
 interface CachedDiagramResult {
   ast: ReturnType<typeof parseDecodedSvg>;
@@ -106,6 +117,7 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   globalCache,
   diagramEngine = defaultDiagramEngine,
 }) => {
+  const diagramErrorFallback = useContext(DiagramErrorContext);
   const sourceState = useContext(SourceStateContext);
   // Open fences remain in a receiving state while their source can still grow.
   const deferRender = shouldDeferDiagramRender(node, sourceState);
@@ -141,7 +153,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   const [diagram, setDiagram] = useState<CachedDiagramResult | null>(() =>
     deferRender ? null : (diagramCache?.get(diagramCacheKey) ?? null)
   );
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    key: string;
+    message: string;
+    info: DiagramErrorInfo;
+  } | null>(null);
+  // A changed source can render before the effect clears the previous failure.
+  const error = failure?.key === diagramCacheKey ? failure : null;
   // Width granted by the container, reported by the diagram box's own onLayout.
   // Placeholder states deliberately do not report: they shrink-wrap their own
   // spinner/text, so their width is not the container's and would poison the
@@ -157,13 +175,13 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
 
   useEffect(() => {
     if (deferRender) {
-      setError(null);
+      setFailure(null);
       setDiagram(null);
       return;
     }
 
     let cancelled = false;
-    setError(null);
+    setFailure(null);
     const cached = diagramCache?.get(diagramCacheKey);
     if (cached) {
       setDiagram(cached);
@@ -182,10 +200,8 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       });
 
       if (!result.success) {
-        const errorMsg = result.error
-          ? `${result.error.message}: ${result.error.details || result.payload}`
-          : result.payload || 'Unknown error';
-        throw new Error(errorMsg);
+        if (result.error) throw new DiagramRenderError(result.error, result.payload);
+        throw new Error(result.payload || 'Unknown error');
       }
 
       let normalized: string;
@@ -214,7 +230,10 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
       })
       .catch(err => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        const info: DiagramErrorInfo =
+          err instanceof DiagramRenderError ? err.info : { code: 'render_error', message };
+        setFailure({ key: diagramCacheKey, message, info });
       });
 
     return () => {
@@ -253,9 +272,17 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   }
 
   if (error) {
+    if (diagramErrorFallback) {
+      const content = diagramErrorFallback({
+        engine: node.engine,
+        source: node.code,
+        error: error.info,
+      });
+      return <>{content}</>;
+    }
     return (
       <View style={placeholderStyle} testID="supramark-diagram-error">
-        <Text style={styles.errorText}>Diagram render error: {error}</Text>
+        <Text style={styles.errorText}>Diagram render error: {error.message}</Text>
       </View>
     );
   }

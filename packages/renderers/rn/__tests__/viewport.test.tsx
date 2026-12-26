@@ -6,6 +6,7 @@ import { mockAccessibility } from './support/mock-react-native';
 import { engineState } from './support/mock-renderer';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const { Text } = await import('react-native');
 const { Supramark, createSupramarkViewport } = await import('../src');
 
 const ast = {
@@ -156,6 +157,17 @@ test('streaming and engine errors stay visible before the first viewport update'
     });
   });
   expect(tree.root.findAllByProps({ testID: 'supramark-diagram-error' })).toHaveLength(1);
+  await act(async () =>
+    tree.update(
+      <Supramark
+        {...props}
+        ast={ast}
+        sourceState="complete"
+        diagramErrorFallback={() => <Text testID="custom-error">Retry diagram</Text>}
+      />
+    )
+  );
+  expect(tree.root.findAllByProps({ testID: 'custom-error' })).toHaveLength(1);
   await act(async () => tree.unmount());
 });
 

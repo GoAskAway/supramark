@@ -44,6 +44,7 @@ import {
   BUILT_IN_DIAGRAM_ENGINES,
 } from '@supramark/core';
 import { SelectionLink } from './SelectionLink';
+import { DiagramErrorContext, type DiagramErrorFallback } from './diagramErrorContext';
 import { DiagramNode } from './DiagramNode';
 import { MathBlock } from './MathBlock';
 import { useInlineMathLine } from './inlineMathLayout';
@@ -347,6 +348,8 @@ export interface SupramarkProps {
   onError?: (error: Error, errorInfo?: React.ErrorInfo) => void;
   /** Custom error display component (optional) */
   errorFallback?: (error: ErrorInfo) => RenderedNode;
+  /** Replace just the failed diagram. Receives its original code and structured error. */
+  diagramErrorFallback?: DiagramErrorFallback;
 
   /**
    * Container extension renderer registry: dispatched by node.name when
@@ -436,6 +439,7 @@ export const Supramark: React.FC<SupramarkProps> = ({
   sourceState = 'complete',
   onError,
   errorFallback,
+  diagramErrorFallback,
   onOpenHtmlPage,
   onVideoPress,
   onImagePress,
@@ -776,14 +780,16 @@ export const Supramark: React.FC<SupramarkProps> = ({
         onLayout={documentViewport?.onLayout}
         style={mergedStyles.root}
       >
-        {renderRootNodes(
-          parsedDocument.root.children,
-          mergedStyles,
-          parsedDocument.highlighted,
-          config,
-          onOpenHtmlPage,
-          mergedContainerRenderers
-        )}
+        <DiagramErrorContext.Provider value={diagramErrorFallback}>
+          {renderRootNodes(
+            parsedDocument.root.children,
+            mergedStyles,
+            parsedDocument.highlighted,
+            config,
+            onOpenHtmlPage,
+            mergedContainerRenderers
+          )}
+        </DiagramErrorContext.Provider>
       </View>
     </ViewportContext.Provider>
   );
