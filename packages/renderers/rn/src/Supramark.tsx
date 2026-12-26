@@ -752,6 +752,12 @@ export const Supramark: React.FC<SupramarkProps> = ({
     [onCopyCode, copyButton]
   );
 
+  // An ancestor can move without changing the root size or a diagram's local frame.
+  // Recheck pending boxes after the new document or layout inputs commit.
+  React.useLayoutEffect(() => {
+    documentViewport?.onLayout();
+  }, [documentViewport, parsedDocument, mergedStyles, config, mergedContainerRenderers]);
+
   // Parse-error fallback: show the error info or the raw markdown
   if (parseError) {
     if (errorFallback) {

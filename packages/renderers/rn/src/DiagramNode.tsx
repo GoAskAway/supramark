@@ -166,7 +166,9 @@ export const DiagramNode: React.FC<DiagramNodeProps> = ({
   // first frame's box height.
   const [measuredWidth, setMeasuredWidth] = useState<number>(0);
 
-  const visibility = useDiagramVisibility(Boolean(diagram) && !error && !deferRender);
+  const visibility = useDiagramVisibility(
+    diagram && !error && !deferRender ? diagramCacheKey : null
+  );
   const handleLayout = (event: LayoutChangeEvent) => {
     visibility.onLayout?.();
     const next = Math.max(0, Math.floor(event.nativeEvent.layout.width));

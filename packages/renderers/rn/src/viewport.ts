@@ -132,27 +132,30 @@ function observeBox(context: DocumentViewport, view: View, root: View, show: () 
 }
 
 /** Only pending diagrams listen to scroll updates. Native measurements happen on layout. */
-export function useDiagramVisibility(ready: boolean) {
+export function useDiagramVisibility(renderKey: string | null) {
   const context = useContext(ViewportContext);
   const box = useRef<View>(null);
-  const [mounted, setMounted] = useState(!context);
+  // The same React position can receive a different graph, including a new streamed fence.
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  // Forget the previous visit even if a later edit restores that same graph.
+  if (mountedKey !== null && mountedKey !== renderKey) setMountedKey(null);
+  const visible = !context || mountedKey === renderKey;
   const observer = useRef<ReturnType<typeof observeBox> | null>(null);
   useEffect(() => {
-    if (!ready || mounted) return;
+    if (!renderKey || visible) return;
     const view = box.current;
-    const root = context?.root.current;
-    if (!context || !view || !root) {
-      setMounted(true);
+    const root = context.root.current;
+    if (!view || !root) {
+      setMountedKey(renderKey);
       return;
     }
-    const subscription = observeBox(context, view, root, () => setMounted(true));
+    const subscription = observeBox(context, view, root, () => setMountedKey(renderKey));
     observer.current = subscription;
     return () => {
       subscription.stop();
       observer.current = null;
     };
-  }, [context, ready, mounted]);
-  const visible = !context || mounted;
+  }, [context, renderKey, visible]);
   return {
     visible,
     ref: visible ? undefined : box,

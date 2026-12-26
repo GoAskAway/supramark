@@ -16,11 +16,11 @@ const ast = {
   children: [{ type: 'diagram', engine: 'mermaid', code: 'graph TD;A-->B', fence_closed: true }],
 } as SupramarkRootNode;
 
-async function render(y: number, fixed = false, pending?: Array<() => void>) {
+async function render(y: number, fixed = false, pending?: Array<() => void>, root = ast) {
   const viewport = createSupramarkViewport();
   const props = {
     markdown: '',
-    ast,
+    ast: root,
     config: { features: [], diagram: fixed ? { height: 80 } : {} },
   };
   let tree!: ReactTestRenderer;
@@ -42,15 +42,7 @@ async function render(y: number, fixed = false, pending?: Array<() => void>) {
       }),
     });
   });
-  await act(async () => {
-    engineState.pendingResolve!({
-      success: true,
-      engine: 'mermaid',
-      id: 'demo',
-      format: 'svg',
-      payload: '<svg viewBox="0 0 200 80"></svg>',
-    });
-  });
+  await finishDiagram();
   return {
     tree,
     viewport,
@@ -195,4 +187,109 @@ test('late native layout callbacks cannot override the latest position', async (
   await act(async () => viewport.update({ top: 1100, bottom: 1500 }));
   expect(svg()).toBe(1);
   await act(async () => tree.unmount());
+});
+
+async function finishDiagram() {
+  await act(async () => {
+    engineState.pendingResolve!({
+      success: true,
+      engine: 'mermaid',
+      id: 'demo',
+      format: 'svg',
+      payload: '<svg viewBox="0 0 200 80"></svg>',
+    });
+  });
+}
+
+function quotedDiagram(before: string, after: string): SupramarkRootNode {
+  const paragraph = (value: string) => ({
+    type: 'paragraph' as const,
+    children: [{ type: 'text' as const, value }],
+  });
+  return {
+    ...ast,
+    children: [paragraph(before), { type: 'blockquote', children: ast.children }, paragraph(after)],
+  };
+}
+
+for (const change of ['content', 'styles']) {
+  test(`remeasure a nested diagram on ${change} changes without layout events`, async () => {
+    const long = 'line\n'.repeat(60);
+    const root = quotedDiagram(change === 'content' ? long : 'short', 'short');
+    const { tree, viewport, props, svg, move } = await render(1214, false, undefined, root);
+    try {
+      if (change === 'styles') {
+        const styles = { blockquote: { marginTop: 1180, marginBottom: 0 } };
+        await act(async () =>
+          tree.update(<Supramark {...props} viewport={viewport} styles={styles} />)
+        );
+      }
+      await act(async () => viewport.update({ top: 0, bottom: 400 }));
+      expect(svg()).toBe(0);
+      move(34);
+      const update =
+        change === 'content'
+          ? { ast: quotedDiagram('short', long) }
+          : { styles: { blockquote: { marginTop: 0, marginBottom: 1180 } } };
+      await act(async () => tree.update(<Supramark {...props} {...update} viewport={viewport} />));
+      expect(svg()).toBe(1);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+}
+
+for (const streaming of [false, true]) {
+  test(`a ${streaming ? 'streamed' : 'complete'} replacement stays deferred while offscreen`, async () => {
+    const { tree, viewport, props, svg } = await render(100);
+    const replacement = (closed: boolean) => ({
+      ...ast,
+      children: [{ ...ast.children[0], code: 'graph TD;B-->C', fence_closed: closed }],
+    });
+    try {
+      await act(async () => viewport.update({ top: 0, bottom: 400 }));
+      expect(svg()).toBe(1);
+      await act(async () => viewport.update({ top: 1500, bottom: 1900 }));
+      if (streaming) {
+        await act(async () =>
+          tree.update(
+            <Supramark
+              {...props}
+              viewport={viewport}
+              ast={replacement(false)}
+              sourceState="streaming"
+            />
+          )
+        );
+        expect(svg()).toBe(0);
+      }
+      await act(async () =>
+        tree.update(<Supramark {...props} viewport={viewport} ast={replacement(true)} />)
+      );
+      await finishDiagram();
+      expect(svg()).toBe(0);
+      await act(async () => viewport.update({ top: 0, bottom: 400 }));
+      expect(svg()).toBe(1);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+}
+
+test('returning to the original graph after an offscreen replacement starts a new visit', async () => {
+  const { tree, viewport, props, svg } = await render(100);
+  try {
+    await act(async () => viewport.update({ top: 0, bottom: 400 }));
+    expect(svg()).toBe(1);
+    await act(async () => viewport.update({ top: 1500, bottom: 1900 }));
+    const next = { ...ast, children: [{ ...ast.children[0], code: 'graph TD;C-->D' }] };
+    await act(async () => tree.update(<Supramark {...props} ast={next} viewport={viewport} />));
+    await finishDiagram();
+    expect(svg()).toBe(0);
+    await act(async () => tree.update(<Supramark {...props} viewport={viewport} />));
+    await finishDiagram();
+    expect(svg()).toBe(0);
+  } finally {
+    await act(async () => tree.unmount());
+  }
 });
