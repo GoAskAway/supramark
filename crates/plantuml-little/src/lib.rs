@@ -26,6 +26,7 @@ pub mod openiconic;
 pub mod parser;
 pub mod preproc;
 pub mod render;
+mod resources;
 pub mod semantic;
 pub mod skin;
 pub mod style;
@@ -44,13 +45,18 @@ pub const NEWLINE_CHAR: char = '\u{E100}';
 
 /// Convert PlantUML text to an SVG string
 pub fn convert(puml_source: &str) -> Result<String> {
-    let cwd = std::env::current_dir().ok();
-    let expanded = if let Some(base_dir) = cwd.as_deref() {
-        preproc::preprocess_with_base_dir(puml_source, base_dir)?
-    } else {
-        preproc::preprocess(puml_source)?
-    };
-    render_expanded(puml_source, &expanded, None)
+    resources::scope(resources::Access::Trusted, || {
+        let expanded = preproc::preprocess(puml_source)?;
+        render_expanded(puml_source, &expanded, None)
+    })
+}
+
+/// Convert self-contained PlantUML without diagram-directed host access.
+pub fn convert_restricted(puml_source: &str) -> Result<String> {
+    resources::scope(resources::Access::Restricted, || {
+        let expanded = preproc::preprocess_with_optional_base_dir(puml_source, None)?;
+        render_expanded(puml_source, &expanded, None)
+    })
 }
 
 /// Convert PlantUML text to SVG using an explicit base directory for relative

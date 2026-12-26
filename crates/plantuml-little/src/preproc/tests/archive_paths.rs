@@ -50,3 +50,27 @@ fn extraction_rebases_rooted_entries_inside_its_directory() {
     fs::remove_dir_all(extracted).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn restricted_import_never_creates_an_extraction_directory() {
+    let dir = make_temp_dir("restricted-archive");
+    let stem = format!("restricted-{}", std::process::id());
+    let archive = dir.join(format!("{stem}.zip"));
+    write_zip(
+        &archive,
+        CompressionMethod::Stored,
+        &[("secret.puml", "A -> B")],
+    );
+    let source = format!("@startuml\n!import {}\n@enduml", archive.display());
+    let result = crate::convert_restricted(&source);
+    fs::remove_dir_all(dir).unwrap();
+    assert!(matches!(result, Err(crate::Error::ResourceDenied)));
+    let prefix = format!("plantuml-little-import-{stem}-");
+    assert!(!fs::read_dir(std::env::temp_dir()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&prefix)
+    }));
+}

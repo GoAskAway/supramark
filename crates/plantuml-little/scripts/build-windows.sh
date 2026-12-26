@@ -146,6 +146,7 @@ if [[ -n "${LIBEXE}" ]]; then
 LIBRARY ${LIB_BASE}
 EXPORTS
     supramark_plantuml_render
+    supramark_plantuml_render_restricted
     supramark_plantuml_free
     supramark_plantuml_version
     supramark_install_metrics_callback

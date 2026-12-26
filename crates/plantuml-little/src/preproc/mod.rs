@@ -51,7 +51,10 @@ pub fn preprocess_with_source_path(source: &str, source_path: &Path) -> Result<S
     Ok(output.join("\n"))
 }
 
-fn preprocess_with_optional_base_dir(source: &str, base_dir: Option<&Path>) -> Result<String> {
+pub(super) fn preprocess_with_optional_base_dir(
+    source: &str,
+    base_dir: Option<&Path>,
+) -> Result<String> {
     let mut ctx = Context::new();
     ctx.process(source, base_dir)
 }
@@ -775,6 +778,7 @@ impl Context {
     }
 
     fn resolve_import_path(&mut self, target: &str) -> Result<PathBuf> {
+        crate::resources::require_host()?;
         if is_remote_reference(target) {
             return self.fetch_remote_url(target);
         }
@@ -940,6 +944,7 @@ impl Context {
     }
 
     fn resolve_include_path(&mut self, target: &str) -> Result<ResolvedInclude> {
+        crate::resources::require_host()?;
         if is_remote_reference(target) {
             let url = Url::parse(target)
                 .map_err(|e| crate::Error::Render(format!("invalid URL: {e}")))?;
@@ -1038,6 +1043,7 @@ impl Context {
     }
 
     fn resolve_theme_target(&self, theme_name: &str, from: Option<&str>) -> Result<String> {
+        crate::resources::require_host()?;
         let theme_file = theme_filename(theme_name);
         let candidate = if let Some(from) = from {
             if from.starts_with('<') && from.ends_with('>') {
@@ -2567,6 +2573,7 @@ impl Context {
             }
 
             if let Some(updated) = replace_named_call(&result, "%getenv", |args| {
+                crate::resources::require_host().ok()?;
                 let parts = split_args(args);
                 let name = unquote(parts.first()?.trim());
                 Some(std::env::var(name).unwrap_or_default())
@@ -2590,6 +2597,7 @@ impl Context {
             }
 
             if let Some(updated) = replace_named_call(&result, "%file_exists", |args| {
+                crate::resources::require_host().ok()?;
                 let parts = split_args(args);
                 let target = self.resolve_builtin_text_arg(parts.first()?.trim());
                 let exists = if is_remote_reference(&target) {
@@ -2615,6 +2623,7 @@ impl Context {
             }
 
             if let Some(updated) = replace_named_call(&result, "%get_all_theme", |_| {
+                crate::resources::require_host().ok()?;
                 Some(format_string_array(&list_themes()))
             }) {
                 result = updated;
@@ -2622,6 +2631,7 @@ impl Context {
             }
 
             if let Some(updated) = replace_named_call(&result, "%get_all_stdlib", |_| {
+                crate::resources::require_host().ok()?;
                 Some(format_string_array(&list_stdlib_names()))
             }) {
                 result = updated;
@@ -2670,6 +2680,7 @@ impl Context {
 
             // %load_json(path) — load JSON file, return raw content
             if let Some(updated) = replace_named_call(&result, "%load_json", |args| {
+                crate::resources::require_host().ok()?;
                 let parts = split_args(args);
                 let path_str = self.resolve_builtin_text_arg(parts.first()?.trim());
                 let resolved = self.resolve_filesystem_path(&path_str).ok()?;

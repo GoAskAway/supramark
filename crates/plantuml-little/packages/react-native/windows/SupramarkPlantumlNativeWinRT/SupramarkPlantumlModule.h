@@ -32,15 +32,29 @@ struct SupramarkPlantumlModule {
 
     REACT_METHOD(render, L"render")
     void render(std::string source, React::ReactPromise<std::string> promise) noexcept {
+        renderSource(std::move(source), std::move(promise), supramark_plantuml_render);
+    }
+
+    REACT_METHOD(renderRestricted, L"renderRestricted")
+    void renderRestricted(std::string source, React::ReactPromise<std::string> promise) noexcept {
+        renderSource(std::move(source), std::move(promise), supramark_plantuml_render_restricted);
+    }
+
+    static void renderSource(std::string source, React::ReactPromise<std::string> promise,
+                             decltype(&supramark_plantuml_render) convert) noexcept {
         // Dispatch to a worker thread to avoid blocking the JS thread.
-        std::thread([source = std::move(source), promise = std::move(promise)]() mutable {
+        std::thread([convert, source = std::move(source), promise = std::move(promise)]() mutable {
             uint8_t *outBuf = nullptr;
             size_t outLen = 0;
 
-            int status = supramark_plantuml_render(
+            int status = convert(
                 source.c_str(), source.size(), &outBuf, &outLen);
 
             if (status != SUPRAMARK_PLANTUML_OK) {
+                if (status == SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED) {
+                    promise.Reject(React::ReactError{"RESOURCE_DENIED", "PlantUML resource access denied"});
+                    return;
+                }
                 std::string code;
                 switch (status) {
                     case SUPRAMARK_PLANTUML_ERR_PARSE:     code = "PARSE_ERROR"; break;

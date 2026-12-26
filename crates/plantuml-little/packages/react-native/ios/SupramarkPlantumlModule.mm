@@ -36,6 +36,21 @@ RCT_EXPORT_METHOD(render:(NSString *)source
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 {
+    [self renderSource:source restricted:NO resolve:resolve reject:reject];
+}
+
+RCT_EXPORT_METHOD(renderRestricted:(NSString *)source
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+{
+    [self renderSource:source restricted:YES resolve:resolve reject:reject];
+}
+
+- (void)renderSource:(NSString *)source
+          restricted:(BOOL)restricted
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject
+{
     if (source == nil) {
         reject(@"NULL_INPUT", @"render: source is null", nil);
         return;
@@ -49,11 +64,13 @@ RCT_EXPORT_METHOD(render:(NSString *)source
     dispatch_async(_renderQueue, ^{
         uint8_t *outBuf = NULL;
         size_t outLen = 0;
-        int status = supramark_plantuml_render((const char *)[sourceData bytes],
-                                               [sourceData length],
-                                               &outBuf,
-                                               &outLen);
+        auto render = restricted ? supramark_plantuml_render_restricted : supramark_plantuml_render;
+        int status = render((const char *)[sourceData bytes], [sourceData length], &outBuf, &outLen);
         if (status != SUPRAMARK_PLANTUML_OK) {
+            if (status == SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED) {
+                reject(@"RESOURCE_DENIED", @"PlantUML resource access denied", nil);
+                return;
+            }
             NSString *code;
             switch (status) {
                 case SUPRAMARK_PLANTUML_ERR_PARSE:      code = @"PARSE_ERROR"; break;

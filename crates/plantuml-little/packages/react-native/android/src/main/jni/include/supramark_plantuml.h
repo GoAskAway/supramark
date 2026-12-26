@@ -25,6 +25,8 @@ extern "C" {
 #define SUPRAMARK_PLANTUML_ERR_RENDER      2  /* plantuml-little returned Err */
 #define SUPRAMARK_PLANTUML_ERR_NULL_INPUT  3  /* required pointer was null */
 
+#define SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED 4
+
 /* ── Render API ─────────────────────────────────────────────────── */
 
 /* Convert a UTF-8 PlantUML source buffer to an SVG buffer.
@@ -46,7 +48,13 @@ int supramark_plantuml_render(const char *input,
                               uint8_t **out_buf,
                               size_t *out_len);
 
-/* Free a buffer previously returned by supramark_plantuml_render.
+/* Same contract, but deny diagram-directed host resource access. */
+int supramark_plantuml_render_restricted(const char *input,
+                                         size_t input_len,
+                                         uint8_t **out_buf,
+                                         size_t *out_len);
+
+/* Free a buffer previously returned by either render function.
  * No-op if buf is NULL. Calling with (buf, len) from any other source
  * is undefined behaviour — the Rust allocator and the host's
  * `free` are not interchangeable.

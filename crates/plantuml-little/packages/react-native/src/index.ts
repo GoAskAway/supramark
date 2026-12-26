@@ -33,6 +33,7 @@ const LINKING_ERROR =
 
 interface NativeSupramarkPlantumlModule {
   render(source: string): Promise<string>;
+  renderRestricted?(source: string): Promise<string>;
   getVersion(): Promise<string>;
 }
 
@@ -86,3 +87,11 @@ registerNativeEngineAdapter({
 
 /** Re-exported for diagnostics (returns the linked `supramark_plantuml_version()`). */
 export const getNativeVersion = (): Promise<string> => native.getVersion();
+
+/** Render untrusted, self-contained diagrams. Never retry through render(). */
+export async function renderRestricted(source: string): Promise<string> {
+  if (typeof native.renderRestricted !== 'function') {
+    throw new Error('Restricted PlantUML rendering unavailable. Rebuild the native app.');
+  }
+  return native.renderRestricted(source);
+}

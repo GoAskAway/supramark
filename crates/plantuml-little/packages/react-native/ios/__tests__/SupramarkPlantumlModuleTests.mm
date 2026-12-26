@@ -23,6 +23,9 @@
 - (void)render:(NSString *)source
        resolve:(RCTPromiseResolveBlock)resolve
         reject:(RCTPromiseRejectBlock)reject;
+- (void)renderRestricted:(NSString *)source
+                 resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject;
 - (void)getVersion:(RCTPromiseResolveBlock)resolve
             reject:(RCTPromiseRejectBlock)reject;
 @end
@@ -37,6 +40,29 @@
 - (void)setUp {
     [super setUp];
     _module = [SupramarkPlantumlModule new];
+}
+
+- (void)testRestrictedRendering {
+    XCTestExpectation *ok = [self expectationWithDescription:@"self-contained"];
+    XCTestExpectation *blocked = [self expectationWithDescription:@"denied"];
+    // cjk-allow: Issue #320 Unicode labels and full-width punctuation.
+    [_module renderRestricted:@"@startuml\nBob -> Alice : 同步消息\nBob --> Alice : 虚线（返回）\nBob ->> Alice : 细箭头\n@enduml"
+        resolve:^(id svg) {
+            XCTAssertTrue([svg containsString:@"&#65288;"]);
+            [ok fulfill];
+        } reject:^(NSString *code, NSString *message, NSError *error) {
+            XCTFail(@"unexpected rejection: %@", code);
+            [ok fulfill];
+        }];
+    [_module renderRestricted:@"@startuml\n!include missing\n@enduml"
+        resolve:^(id result) {
+            XCTFail(@"unexpected success");
+            [blocked fulfill];
+        } reject:^(NSString *code, NSString *message, NSError *error) {
+            XCTAssertEqualObjects(code, @"RESOURCE_DENIED");
+            [blocked fulfill];
+        }];
+    [self waitForExpectations:@[ok, blocked] timeout:30.0];
 }
 
 /// Helper: call render and return the resolved SVG string, failing the

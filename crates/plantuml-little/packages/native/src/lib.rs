@@ -7,12 +7,14 @@
 //!
 //! # Surface
 //!
-//! Three C ABI functions:
+//! Four C ABI functions:
 //!
 //! - [`supramark_plantuml_render`] — convert a UTF-8 PlantUML source
 //!   buffer into an SVG buffer. Returns one of the [`error codes`](#error-codes).
-//! - [`supramark_plantuml_free`] — return a buffer allocated by
-//!   [`supramark_plantuml_render`] back to Rust for freeing. Mandatory
+//! - [`supramark_plantuml_render_restricted`] — convert self-contained
+//!   source without granting access to host resources.
+//! - [`supramark_plantuml_free`] — return a buffer allocated by either
+//!   render function back to Rust for freeing. Mandatory
 //!   — Rust and host allocators do not share state.
 //! - [`supramark_plantuml_version`] — pointer to a `'static` NUL-
 //!   terminated UTF-8 version string. The host must **not** free this.
@@ -30,6 +32,7 @@
 //! 1 — SUPRAMARK_PLANTUML_ERR_PARSE        (input is not valid UTF-8)
 //! 2 — SUPRAMARK_PLANTUML_ERR_RENDER       (plantuml-little returned Err)
 //! 3 — SUPRAMARK_PLANTUML_ERR_NULL_INPUT   (input or out-pointer is null)
+//! 4 — SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED (restricted rendering only)
 //! ```
 //!
 //! v1 deliberately discards the underlying `Display` string from
@@ -75,6 +78,9 @@ pub const SUPRAMARK_PLANTUML_ERR_RENDER: c_int = 2;
 /// One of the required pointer arguments was null.
 pub const SUPRAMARK_PLANTUML_ERR_NULL_INPUT: c_int = 3;
 
+/// Restricted rendering refused access to a host resource.
+pub const SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED: c_int = 4;
+
 /// Convert a PlantUML source buffer to an SVG buffer.
 ///
 /// On `SUPRAMARK_PLANTUML_OK`:
@@ -102,6 +108,38 @@ pub unsafe extern "C" fn supramark_plantuml_render(
     input_len: usize,
     out_buf: *mut *mut u8,
     out_len: *mut usize,
+) -> c_int {
+    unsafe { render(input, input_len, out_buf, out_len, plantuml_little::convert) }
+}
+
+/// Render without granting the diagram host resource access.
+///
+/// # Safety
+/// Same pointer and ownership requirements as [`supramark_plantuml_render`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn supramark_plantuml_render_restricted(
+    input: *const c_char,
+    input_len: usize,
+    out_buf: *mut *mut u8,
+    out_len: *mut usize,
+) -> c_int {
+    unsafe {
+        render(
+            input,
+            input_len,
+            out_buf,
+            out_len,
+            plantuml_little::convert_restricted,
+        )
+    }
+}
+
+unsafe fn render(
+    input: *const c_char,
+    input_len: usize,
+    out_buf: *mut *mut u8,
+    out_len: *mut usize,
+    convert: fn(&str) -> plantuml_little::Result<String>,
 ) -> c_int {
     // Validate the output pointers first so we can null-fill them on
     // the early-return paths below. If either is null we have nowhere
@@ -141,11 +179,10 @@ pub unsafe extern "C" fn supramark_plantuml_render(
         Err(_) => return SUPRAMARK_PLANTUML_ERR_PARSE,
     };
 
-    // Call the same entry point the wasm wrapper uses (see
-    // `packages/web/src/lib.rs::convert`). v1 discards the
-    // `Display` message — see crate-level docs for the planned
-    // `supramark_plantuml_last_error` extension.
-    let svg = match plantuml_little::convert(source) {
+    let svg = match convert(source) {
+        Err(plantuml_little::Error::ResourceDenied) => {
+            return SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED;
+        }
         Ok(svg) => svg,
         Err(_) => return SUPRAMARK_PLANTUML_ERR_RENDER,
     };
@@ -166,7 +203,7 @@ pub unsafe extern "C" fn supramark_plantuml_render(
     SUPRAMARK_PLANTUML_OK
 }
 
-/// Free a buffer previously returned by [`supramark_plantuml_render`].
+/// Free a buffer previously returned by either render function.
 ///
 /// No-op if `buf` is null. Calling with a `(buf, len)` pair that was
 /// **not** produced by this crate is undefined behaviour — the host's
@@ -175,7 +212,7 @@ pub unsafe extern "C" fn supramark_plantuml_render(
 /// # Safety
 ///
 /// - `buf` must be either null, or a pointer previously returned by
-///   [`supramark_plantuml_render`] via its `out_buf` parameter.
+///   either render function via its `out_buf` parameter.
 /// - `len` must be the exact `out_len` value paired with `buf` at the
 ///   time it was returned.
 /// - The buffer must not have been freed already (no double-free).
@@ -264,6 +301,25 @@ mod tests {
         // SAFETY: function contract — `'static` C string.
         let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap();
         assert_eq!(s, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn restricted_denial_returns_no_output() {
+        let source = b"@startuml\n!include missing\n@enduml";
+        let mut buf = std::ptr::dangling_mut();
+        let mut len = 1;
+        // SAFETY: the source and both output slots live through the call.
+        let status = unsafe {
+            supramark_plantuml_render_restricted(
+                source.as_ptr().cast(),
+                source.len(),
+                &mut buf,
+                &mut len,
+            )
+        };
+        assert_eq!(status, SUPRAMARK_PLANTUML_ERR_RESOURCE_DENIED);
+        assert!(buf.is_null());
+        assert_eq!(len, 0);
     }
 
     #[test]
