@@ -66,3 +66,23 @@ Omit `height` for automatic sizing with the existing 500 dp height cap.
 Invalid height values also use automatic sizing.
 This React Native option applies to diagram blocks only. Math, images and
 disabled diagrams rendered as code keep their existing layout.
+
+## Customize failed diagrams
+
+Use `diagramErrorFallback` to replace a failed diagram with your own React Native
+content. For example, a host can localize the message by error code and let the
+reader copy the original source.
+
+```tsx
+<Supramark
+  markdown={markdown}
+  diagramErrorFallback={({ engine, source, error }) => (
+    <DiagramErrorCard engine={engine} source={source} error={error} />
+  )}
+/>
+```
+
+The callback receives the engine's `code`, `message` and optional `details` in
+`error`. Failures without a structured error, including invalid SVG, use
+`render_error`. Omit the callback to keep the built-in diagnostic.
+Document-level errors still use `errorFallback`.
