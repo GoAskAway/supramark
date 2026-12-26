@@ -8,12 +8,8 @@ export interface SelectionOverlayProps {
   zIndex?: number; // default 10
 }
 
-/**
- * Subscribe to everything that can move a highlight: the selection itself, and
- * the registry version (layout, unit and metrics changes do NOT alter the
- * `getBlocks()` array reference, so without this the overlay would keep
- * painting at stale coordinates after a reflow or a re-measure).
- */
+const getIdleSnapshot = () => null;
+
 export function useSelectionRects(): OverlayRect[] {
   const { registry, store } = useSelectionContext();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -21,7 +17,10 @@ export function useSelectionRects(): OverlayRect[] {
     (cb: () => void) => registry.subscribe(() => cb()),
     [registry]
   );
-  useSyncExternalStore(subscribeRegistry, registry.getVersion, registry.getVersion);
+  // Measurements keep changing while idle. Read the current version as soon as
+  // a range exists so reflows and remeasurements move the highlight.
+  const getSnapshot = snapshot.range === null ? getIdleSnapshot : registry.getVersion;
+  useSyncExternalStore(subscribeRegistry, getSnapshot, getSnapshot);
   return computeSelectionRects({
     blocks: registry.getBlocks(),
     range: snapshot.range,

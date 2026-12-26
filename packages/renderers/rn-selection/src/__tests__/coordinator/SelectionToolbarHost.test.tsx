@@ -8,6 +8,7 @@ import type { SelectionToolbarItem } from '../../coordinator/toolbar';
 
 mock.module('react-native', () => ({
   Platform: { OS: 'android' },
+  UIManager: {},
   View: 'View',
   Text: 'Text',
   ScrollView: 'ScrollView',
@@ -34,6 +35,8 @@ mock.module('react-native', () => ({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
 
+const { SelectionOverlay } = await import('../../coordinator/SelectionOverlay');
+const { SelectionHandles } = await import('../../coordinator/SelectionHandles');
 const { SelectionRoot } = await import('../../coordinator/SelectionRoot');
 const { SelectionToolbarHost } = await import('../../coordinator/SelectionToolbarHost');
 const { SelectionToolbarView } = await import('../../coordinator/SelectionToolbar');
@@ -120,7 +123,7 @@ interface HostedHarness {
 }
 
 /** One short message inside a portal host, with its block and store captured. */
-async function mountHostedSelection(): Promise<HostedHarness> {
+async function mountHostedSelection(children?: React.ReactNode): Promise<HostedHarness> {
   let store: SelectionStore | null = null;
   let context: ReturnType<typeof useSelectionContext> | null = null;
 
@@ -150,6 +153,7 @@ async function mountHostedSelection(): Promise<HostedHarness> {
           onCopy={() => undefined}
         >
           <Block />
+          {children}
         </SelectionRoot>
       </SelectionToolbarHost>,
       { createNodeMock }
@@ -182,6 +186,61 @@ async function feedMenuLayout(width: number, height: number): Promise<void> {
 function hostedToolbarView(): TestInstance {
   return renderer!.root.findByType(SelectionToolbarView);
 }
+
+function expectSelectionGeometry(y: number, w: number): void {
+  const root = renderer!.root;
+  const highlight = root.findByType(SelectionOverlay).findAllByType('View')[1];
+  expect(highlight.props.style).toMatchObject({ top: y, width: w });
+  const bars = root
+    .findByType(SelectionHandles)
+    .findAllByType('View')
+    .filter(view => view.props.style.width === 2);
+  expect(bars.map(bar => bar.props.style.top)).toEqual([y, y]);
+  expect(bars[1].props.style.left).toBe(w - 1);
+  expect(hostedToolbarView().props.rects).toEqual([{ x: 100, y: 150 + y, w, h: 20 }]);
+}
+
+test('idle measurements skip overlay commits and selection tracks the latest geometry', async () => {
+  const commits = mock(() => {});
+  const harness = await mountHostedSelection(
+    <>
+      <React.Profiler id="overlay" onRender={commits}>
+        <SelectionOverlay />
+      </React.Profiler>
+      <SelectionHandles />
+    </>
+  );
+  const { registry } = harness.context();
+  const layout = (y: number) => registry.updateLayout('p1', { x: 0, y, w: 80, h: 20 });
+  const measure = (w: number) =>
+    registry.setMetrics('p1', {
+      textLength: 5,
+      lines: [{ start: 0, end: 5, visibleEnd: 5, x: 0, y: 0, w, h: 20 }],
+    });
+
+  const mounted = commits.mock.calls.length;
+  act(() => layout(10));
+  act(() => measure(30));
+  act(() => layout(20));
+  act(() => measure(40));
+  expect(commits).toHaveBeenCalledTimes(mounted);
+  await selectAll(harness);
+  expectSelectionGeometry(20, 40);
+  await act(async () => layout(30));
+  expectSelectionGeometry(30, 40);
+  await act(async () => measure(50));
+  expectSelectionGeometry(30, 50);
+
+  await act(async () => harness.store().clear());
+  const cleared = commits.mock.calls.length;
+  act(() => layout(40));
+  act(() => measure(60));
+  expect(commits).toHaveBeenCalledTimes(cleared);
+  await selectAll(harness);
+  expectSelectionGeometry(40, 60);
+  await act(async () => measure(70));
+  expectSelectionGeometry(40, 70);
+});
 
 describe('SelectionToolbarHost portal', () => {
   test('a clear and republish inside one commit never unmounts the hosted toolbar', async () => {
