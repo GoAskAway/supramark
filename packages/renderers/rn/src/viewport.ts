@@ -44,7 +44,7 @@ export function createSupramarkViewport(): SupramarkViewport {
 interface DocumentViewport {
   root: RefObject<View | null>;
   measurements: Set<() => void>;
-  onLayout(): void;
+  onLayout: () => void;
   viewport: SupramarkViewport;
 }
 
@@ -81,7 +81,7 @@ export function useDocumentViewport(viewport?: SupramarkViewport) {
       root,
       viewport,
       measurements,
-      onLayout() {
+      onLayout: () => {
         // A nested box can move with its parent without receiving its own layout event.
         for (const measure of measurements) measure();
       },
