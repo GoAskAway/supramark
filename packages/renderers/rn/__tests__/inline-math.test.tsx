@@ -17,7 +17,8 @@ async function renderMath(
   markdown: string | SupramarkRootNode,
   viewBox: string,
   selection: boolean | undefined,
-  styles?: React.ComponentProps<typeof Supramark>['styles']
+  styles?: React.ComponentProps<typeof Supramark>['styles'],
+  theme?: React.ComponentProps<typeof Supramark>['theme']
 ) {
   const ast = typeof markdown === 'string' ? await parse(markdown) : markdown;
   let tree!: ReactTestRenderer;
@@ -26,6 +27,7 @@ async function renderMath(
       <Supramark
         ast={ast}
         styles={styles}
+        theme={theme}
         selection={selection === undefined ? undefined : { enabled: selection }}
       />
     );
@@ -34,7 +36,7 @@ async function renderMath(
     engineState.pendingResolve?.({
       success: true,
       format: 'svg',
-      payload: `<svg viewBox="${viewBox}"/>`,
+      payload: viewBox.startsWith('<svg') ? viewBox : `<svg viewBox="${viewBox}"/>`,
     });
   });
   return tree;
@@ -68,9 +70,85 @@ for (const selection of [false, true]) {
   });
 }
 
-it('preserves the existing iOS sizing', async () => {
-  const tree = await renderMath('Compare $x$', '0 -750 1920 1000', false);
-  expect(tree.root.findByType('SvgXml').props.height).toBe(20);
+for (const platform of ['android', 'windows', 'ios']) {
+  it(`sizes inline MathJax at body em and fits nested lists on ${platform} (#345)`, async () => {
+    const { renderMathJaxSvg } = await import('@supramark/engines');
+    const { SelectableInlineObject } = await import('@supramark/rn-selection');
+    const previous = Platform.OS;
+    Object.assign(Platform, { OS: platform });
+    try {
+      for (const [tex, fullWidth, fullHeight] of [
+        [String.raw`1,200,000 \div 1.13 \times 13\% \approx 138,053.10`, 232, 14],
+        [String.raw`138,053.10 - 85,456.67 = \mathbf{52,596.43}`, 229, 13],
+      ] as const) {
+        const payload = await renderMathJaxSvg(tex, { displayMode: false });
+        for (const selection of [undefined, false, true]) {
+          const tree = await renderMath(`- Tax\n  - Total = $${tex}$ units.`, payload, selection);
+          const svg = () => tree.root.findByType('SvgXml');
+          const text = tree.root.findAllByType('Text').find(t => t.findAllByType('SvgXml').length)!;
+          const resize = (width: number) =>
+            act(() => {
+              text.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height: 60 } } });
+            });
+          const calls = engineState.renderCalls;
+          expect(svg().props.width).toBe(fullWidth);
+          expect(svg().props.height).toBe(fullHeight);
+          await resize(160);
+          expect(svg().props.width).toBe(160);
+          expect(svg().props.height).toBeGreaterThan(0);
+          expect(svg().props.height).toBeLessThan(fullHeight);
+          expect(tree.root.findAllByType(SelectableInlineObject)).toHaveLength(
+            selection === undefined ? 0 : 1
+          );
+          expect(text.children).toContain(' units.');
+          await resize(400);
+          expect(svg().props.width).toBe(fullWidth);
+          expect(engineState.renderCalls).toBe(calls);
+          await act(() => tree.unmount());
+        }
+      }
+    } finally {
+      Object.assign(Platform, { OS: previous });
+    }
+  });
+}
+
+it('uses the containing foreground for currentColor on macOS (#346)', async () => {
+  await withMacMath(async () => {
+    const { renderMathJaxSvg } = await import('@supramark/engines');
+    const payload = await renderMathJaxSvg(String.raw`50,943.40 + 34,513.27 = \mathbf{85,456.67}`);
+    for (const [theme, color, expected] of [
+      ['light', undefined, '#000000'],
+      ['dark', undefined, '#e0e0e0'],
+      ['dark', '#1188aa', '#1188aa'],
+    ] as const) {
+      const tree = await renderMath(
+        '- Total $x$',
+        payload,
+        true,
+        color ? { paragraph: { color } } : undefined,
+        theme
+      );
+      const svg = tree.root.findByType('SvgXml');
+      expect(svg.props.xml).toContain('fill="currentColor"');
+      expect(svg.props.color).toBe(expected);
+      await act(() => tree.unmount());
+    }
+  });
+});
+
+it('inherits nested typography and accounts for paragraph padding', async () => {
+  const tree = await renderMath('**Total *$x$***', '0 -700 4000 1000', undefined, {
+    paragraph: { paddingHorizontal: 8, color: '#abc' },
+    strong: { fontSize: 18, color: '#456' },
+  });
+  const svg = tree.root.findByType('SvgXml');
+  expect(svg.props.color).toBe('#456');
+  expect(svg.props.width).toBe(72);
+  await act(() =>
+    tree.root.findAllByType('Text')[0].props.onLayout({ nativeEvent: { layout: { width: 64 } } })
+  );
+  expect(svg.props.width).toBe(48);
   await act(() => tree.unmount());
 });
 

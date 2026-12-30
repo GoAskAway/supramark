@@ -1,6 +1,6 @@
 [package]
 name = "supramark-font-metrics"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.82"
 # Apache-2.0 OR MIT for the Rust wrapper code (Rust-ecosystem standard
@@ -46,6 +46,10 @@ metrics-ffi-callback = []
 # determinism — bumping ttf-parser may shift glyph advance widths by
 # fractional pixels and require regenerating any captured baselines.
 ttf-parser = { version = "0.21", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Match Mermaid's wide-glyph classification when no platform font is available.
+unicode-width = "0.1"
 
 # Wasm-only: bridge to a host-supplied text-measurement callback
 # (e.g. `canvas.measureText`). Native builds skip these entirely;

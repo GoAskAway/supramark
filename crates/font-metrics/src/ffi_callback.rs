@@ -39,11 +39,8 @@
 //!
 //! If the host never installs a callback (or the callback returns
 //! `NaN` / non-finite values that look like an error path), every
-//! measurement falls back to the same `size * 0.6`-per-char
-//! heuristic [`crate::host_callback::HostCallbackMetrics`] uses — the
-//! diagram still renders, just with placeholder widths, and
-//! downstream code should treat unusually round numbers as a hint
-//! that the host bridge wasn't wired up.
+//! measurement falls back to estimated advances. Fullwidth glyphs
+//! need a full em even when the platform has no font bridge.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -133,8 +130,19 @@ fn load_callback() -> Option<MeasureTextFfi> {
 }
 
 fn fallback(text: &str, size: f64) -> Measured {
+    // Preserve the existing narrow advance and arithmetic for Latin labels.
+    // Fullwidth punctuation and CJK glyphs need one em each (#344).
+    let mut narrow = 0usize;
+    let mut wide = 0usize;
+    for c in text.chars() {
+        match unicode_width::UnicodeWidthChar::width(c) {
+            Some(2) => wide += 1,
+            Some(0) => {}
+            _ => narrow += 1,
+        }
+    }
     Measured {
-        width: text.chars().count() as f64 * size * 0.6,
+        width: narrow as f64 * size * 0.6 + wide as f64 * size,
         ascent: size * 0.8,
         descent: size * 0.2,
     }
@@ -146,9 +154,7 @@ fn fallback(text: &str, size: f64) -> Measured {
 ///
 /// Stateless / zero-cost — every method dispatches through the
 /// global callback pointer. If the host hasn't installed a callback,
-/// returns the placeholder fallback values (`size * 0.6 * len`,
-/// `size * 0.8` ascent, `size * 0.2` descent), matching the
-/// wasm-side [`crate::host_callback::HostCallbackMetrics`] fallback.
+/// estimates glyph widths with 0.8 em ascent and 0.2 em descent.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FfiCallbackMetrics;
 
@@ -258,6 +264,12 @@ mod tests {
         assert!((res.width - 36.0).abs() < 1e-9, "width={}", res.width);
         assert!((res.ascent - 12.0 * 0.8).abs() < 1e-9);
         assert!((res.descent - 12.0 * 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mixed_fallback_skips_combining_marks_and_keeps_halfwidth_kana_narrow() {
+        let width = fallback("A\u{301}\u{ff76}\u{4e00}\u{ff1f}", 10.0).width;
+        assert_eq!(width, 32.0);
     }
 
     static MOCK_CALL_COUNT: AtomicU64 = AtomicU64::new(0);

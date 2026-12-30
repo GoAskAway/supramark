@@ -19,7 +19,22 @@ export function normalizeSvgLight(xml: string): string {
 }
 
 type ColorKey = 'fill' | 'stroke' | 'stroke-width' | 'font-family' | 'font-size' | 'color';
-type CssDecls = Partial<Record<ColorKey, string>>;
+interface Declaration {
+  value: string;
+  important: boolean;
+}
+type CssDecls = Partial<Record<ColorKey, Declaration>>;
+
+function declaration(raw: string): Declaration {
+  const value = raw.replace(/\s*!\s*important\s*$/i, '');
+  return { value, important: value !== raw };
+}
+
+// The generators emit selectors in specificity order. Within that order,
+// an important declaration can only be replaced by another important one.
+function cascade(target: CssDecls, key: ColorKey, next: Declaration) {
+  if (next.value && (next.important || !target[key]?.important)) target[key] = next;
+}
 
 // color: in CSS semantics only sets the text color and has no effect on a
 // rect/path's fill. Kept separately here so inlineColors only treats color as
@@ -67,11 +82,7 @@ function parseCssRules(cssText: string): CssRule[] {
       const rawValue = part.slice(idx + 1).trim();
       const mapped = DECL_KEY_MAP[key];
       if (!mapped) continue;
-      // Strip !important: inlined attribute values don't support it, and
-      // copying it in as-is would make the attribute value invalid
-      // (fill="#333 !important").
-      const value = rawValue.replace(/\s*!important\s*$/i, '');
-      decls[mapped] = value;
+      cascade(decls, mapped, declaration(rawValue));
     }
     if (Object.keys(decls).length === 0) continue;
     for (const sel of selectorGroup
@@ -154,6 +165,44 @@ function ruleMatches(
 
 /** Converts double quotes to single quotes, avoiding nested double quotes when spliced into style="..." (d2 font-family "d2-<hash>-font-bold"). */
 const sanitizeCssValue = (v: string): string => v.replace(/"/g, "'");
+
+// react-native-svg spreads presentation attributes over style. Resolve paint
+// here so a theme attribute cannot mask a node's inline Mermaid style (#344).
+function inlinePaint(attrs: string, merged: CssDecls): string {
+  const inline: CssDecls = {};
+  // Match complete quoted attributes so a title containing e.g. fill='red'
+  // does not turn into presentation attributes of the enclosing element.
+  const remaining = attrs.replace(
+    /\s+([\w:.-]+)\s*=\s*(["'])([\s\S]*?)\2/g,
+    (original, name: string, quote: string, value: string) => {
+      if (name === 'fill' || name === 'stroke' || name === 'stroke-width') {
+        // Preserve explicit attributes against ordinary theme defaults.
+        cascade(merged, name, { value, important: false });
+        return '';
+      }
+      if (name !== 'style') return original;
+      const rest = value.replace(
+        /(^|;)\s*(fill|stroke|stroke-width)\s*:\s*([^;]+)/gi,
+        (_, sep: string, key: string, raw: string) => {
+          cascade(inline, key.toLowerCase() as ColorKey, declaration(raw.trim()));
+          return sep;
+        }
+      );
+      if (rest === value) return original;
+      const kept = rest.replace(/^[;\s]+|[;\s]+$/g, '');
+      return kept ? ' style=' + quote + kept + quote : '';
+    }
+  );
+  // Inline declarations win ties regardless of the order of XML attributes.
+  mergeDeclarations(merged, inline);
+  return remaining;
+}
+
+function mergeDeclarations(target: CssDecls, source: CssDecls) {
+  for (const key of Object.keys(source) as ColorKey[]) {
+    cascade(target, key, source[key]!);
+  }
+}
 
 // line / polyline are stroke-only; the fill logic below stays conservative and only
 // emits a fill when the CSS supplies one (e.g. fill:none), never a spurious default.
@@ -391,24 +440,22 @@ export function normalizeSvg(xml: string): string {
       const merged: CssDecls = {};
       for (const rule of cssRules) {
         if (ruleMatches(rule, lower, classes, ancestorClasses)) {
-          Object.assign(merged, rule.decls);
+          mergeDeclarations(merged, rule.decls);
         }
       }
-      const pick = (key: ColorKey) => merged[key];
+      attrs = inlinePaint(attrs, merged);
+      const pick = (key: ColorKey) => merged[key]?.value;
       // text elements: when fill is absent, fall back to color (CSS text-color semantics); shape elements ignore color.
       const fill = pick('fill') ?? (lower === 'text' ? pick('color') : undefined);
       const stroke = pick('stroke');
       const strokeWidth = pick('stroke-width');
       const fontFamily = pick('font-family');
       const fontSize = pick('font-size');
-      // "already has attr" guards use (^|\s) rather than \b: \b also matches after the
-      // hyphen in data-fill / data-stroke, which would wrongly skip real CSS inlining.
+      // The font guards must distinguish font-size from data-font-size.
       const extra =
-        (fill && !/(?:^|\s)fill=/.test(attrs) ? ` fill="${sanitizeCssValue(fill)}"` : '') +
-        (stroke && !/(?:^|\s)stroke=/.test(attrs) ? ` stroke="${sanitizeCssValue(stroke)}"` : '') +
-        (strokeWidth && !/(?:^|\s)stroke-width=/.test(attrs)
-          ? ` stroke-width="${sanitizeCssValue(strokeWidth)}"`
-          : '') +
+        (fill ? ' fill="' + sanitizeCssValue(fill) + '"' : '') +
+        (stroke ? ' stroke="' + sanitizeCssValue(stroke) + '"' : '') +
+        (strokeWidth ? ' stroke-width="' + sanitizeCssValue(strokeWidth) + '"' : '') +
         (fontFamily && !/(?:^|\s)font-family=/.test(attrs)
           ? ` font-family="${sanitizeCssValue(fontFamily)}"`
           : '') +

@@ -39,6 +39,15 @@
 
 use font_metrics_core::Metrics;
 
+/// True when layout uses the native callback or its unbridged fallback.
+/// Cargo can unify the native adapter with the reference suite's TTF feature,
+/// in which case the TTF provider takes precedence.
+pub const USES_FFI_METRICS: bool = cfg!(all(
+    feature = "metrics-ffi-callback",
+    not(feature = "metrics-ttf-parser"),
+    not(target_arch = "wasm32")
+));
+
 /// Compile-time-selected `Metrics` provider. Exactly one of the
 /// `metrics-*` Cargo features must be enabled; the dev-dep self-cycle
 /// in Cargo.toml selects `metrics-ttf-parser`, which preserves
@@ -86,7 +95,7 @@ fn metrics_provider() -> &'static dyn Metrics {
     {
         static M: font_metrics_core::ffi_callback::FfiCallbackMetrics =
             font_metrics_core::ffi_callback::FfiCallbackMetrics;
-        return &M;
+        &M
     }
 
     #[cfg(all(

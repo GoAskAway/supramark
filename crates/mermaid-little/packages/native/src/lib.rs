@@ -300,6 +300,35 @@ mod tests {
     }
 
     #[test]
+    fn unbridged_decision_reserves_fullwidth_glyphs() {
+        // A workspace test build may unify the reference suite's TTF provider.
+        // Run cargo test -p supramark-mermaid-native for production FFI metrics.
+        if !mermaid_little::font_metrics::USES_FFI_METRICS {
+            return;
+        }
+        // Seven fullwidth glyphs at 16px, one 24px line and two 15px pads (#344).
+        let svg = render_via_ffi(
+            "graph TD\n A --> D{\u{590d}\u{6838}\u{662f}\u{5426}\u{901a}\u{8fc7}\u{ff1f}}",
+        )
+        .unwrap();
+        assert!(
+            svg.contains(r#"<foreignObject width="112" height="24""#),
+            "{svg}"
+        );
+        assert!(svg.contains(r#"<polygon points="83,0 166,-83 83,-166 0,-83""#));
+        let width = svg
+            .split_once("viewBox=\"0 0 ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!(width >= 166.0, "decision does not fit in {width}px");
+    }
+
+    #[test]
     fn version_is_nonempty_and_nul_terminated() {
         let p = supramark_mermaid_version();
         assert!(!p.is_null());

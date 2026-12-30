@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Text, View, type TextStyle } from 'react-native';
+import { Platform, Text, View, type TextStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { getSvgViewBoxSize } from '@supramark/engines';
 import { createReactNativeDiagramEngine } from '@supramark/engines/rn';
@@ -18,6 +18,7 @@ interface MathInlineProps {
   value: string;
   textStyle?: TextStyle;
   inlineFontSize?: number;
+  inlineColor?: TextStyle['color'];
   timeoutMs?: number;
 }
 
@@ -30,25 +31,19 @@ interface InlineImage {
   lineHeight?: number;
 }
 
-function fitToHeight(size: { width: number; height: number }, targetHeight: number) {
-  const scale = targetHeight / size.height;
-  return {
-    width: Math.max(1, Math.ceil(size.width * scale)),
-    height: Math.max(1, Math.ceil(targetHeight)),
-  };
-}
-
 const defaultDiagramEngine = createReactNativeDiagramEngine();
 
 export const MathInline: React.FC<MathInlineProps> = ({
   value,
   textStyle,
   inlineFontSize,
+  inlineColor,
   timeoutMs,
 }) => {
   const line = React.useContext(MathLine);
-  const useBaseline = line !== null;
-  const fontSize = line ? (inlineFontSize ?? line.fontSize) : (textStyle?.fontSize ?? 16);
+  const useBaseline = Platform.OS === 'macos' && line !== null;
+  const color = inlineColor ?? line?.color ?? textStyle?.color ?? '#000000';
+  const fontSize = inlineFontSize ?? line?.fontSize ?? textStyle?.fontSize ?? 14;
   const [image, setImage] = useState<InlineImage | null>(null);
 
   useEffect(() => {
@@ -73,9 +68,7 @@ export const MathInline: React.FC<MathInlineProps> = ({
           throw new Error('Math SVG viewBox is missing');
         }
 
-        const dimensions = useBaseline
-          ? macMathLayout(normalized, size, fontSize)
-          : fitToHeight(size, fontSize * 1.2);
+        const dimensions = useBaseline ? macMathLayout(normalized, size, fontSize) : size;
         setImage({ svg: normalized, ...dimensions });
       })
       .catch(() => {
@@ -92,15 +85,17 @@ export const MathInline: React.FC<MathInlineProps> = ({
     if (image?.lineHeight && line) return line.measure(image.lineHeight);
   }, [line, image]);
 
-  return <InlineContent image={image} fontSize={fontSize} value={value} />;
+  return <InlineContent image={image} fontSize={fontSize} value={value} color={color} />;
 };
 
 function InlineContent({
   image,
+  color,
   fontSize,
   value,
 }: {
   image: InlineImage | null;
+  color: TextStyle['color'];
   fontSize: number;
   value: string;
 }) {
@@ -147,6 +142,7 @@ function InlineContent({
       >
         <SvgXml
           xml={image.svg}
+          color={color}
           width={image.width}
           height={image.height}
           style={image.below ? { top: image.below } : undefined}
@@ -155,5 +151,11 @@ function InlineContent({
     );
   }
 
-  return <SvgXml xml={image.svg} width={image.width} height={image.height} />;
+  // MathJax uses 1000 units per em. Ink height varies by expression. Keep
+  // one atomic attachment (and one selection offset) and scale it down only
+  // when it cannot fit even on its own line. A resize never re-runs MathJax.
+  const scale = Math.min(fontSize / 1000, (line?.maxWidth ?? Infinity) / image.width);
+  const width = Math.min(line?.maxWidth ?? Infinity, Math.max(1, Math.ceil(image.width * scale)));
+  const height = Math.max(1, Math.ceil(image.height * scale));
+  return <SvgXml xml={image.svg} color={color} width={width} height={height} />;
 }

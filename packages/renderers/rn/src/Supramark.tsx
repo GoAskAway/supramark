@@ -1200,10 +1200,15 @@ function SelectableTextBlock({
   const binding = model?.bindingFor(node);
   const line = useInlineMathLine(node, style, children, model);
   if (binding === undefined) {
-    return <Text style={line.style}>{line.children}</Text>;
+    return <Text style={line.style} onLayout={line.onLayout}>{line.children}</Text>;
   }
   return (
-    <SelectableBlock nodeId={binding.nodeId} unitIds={binding.unitIds} style={line.style}>
+    <SelectableBlock
+      nodeId={binding.nodeId}
+      unitIds={binding.unitIds}
+      style={line.style}
+      onTextBoxLayout={line.onLayout}
+    >
       {line.children}
     </SelectableBlock>
   );
@@ -1247,7 +1252,7 @@ function ListItemLine({
   );
   if (binding === undefined) {
     return (
-      <Text style={line.style}>
+      <Text style={line.style} onLayout={line.onLayout}>
         {marker}
         {line.children}
       </Text>
@@ -1266,6 +1271,7 @@ function ListItemLine({
         // Shrink only at the available width limit; Text still owns typography.
         containerStyle={{ flexShrink: 1 }}
         style={line.style}
+        onTextBoxLayout={line.onLayout}
       >
         {line.children}
       </SelectableBlock>
@@ -1979,6 +1985,7 @@ interface InlineRenderContext {
   highlighted: ReadonlyMap<string, SupramarkCodeHighlightResult>;
   config?: SupramarkConfig;
   inlineFontSize?: number;
+  inlineColor?: TextStyle['color'];
   parentType?: string;
   linkUrl?: string;
 }
@@ -1995,6 +2002,7 @@ function renderInlineNode({
   highlighted,
   config,
   inlineFontSize,
+  inlineColor,
   parentType,
   linkUrl,
 }: InlineRenderContext & { node: SupramarkNode; key: number }): RenderedNode {
@@ -2016,6 +2024,7 @@ function renderInlineNode({
         return renderInlineNodes({
           nodes: strongNode.children,
           inlineFontSize,
+          inlineColor,
           styles,
           highlighted,
           config,
@@ -2028,6 +2037,7 @@ function renderInlineNode({
           {renderInlineNodes({
             nodes: strongNode.children,
             inlineFontSize: (styles.strong as TextStyle).fontSize ?? inlineFontSize,
+            inlineColor: (styles.strong as TextStyle).color ?? inlineColor,
             styles,
             highlighted,
             config,
@@ -2044,6 +2054,7 @@ function renderInlineNode({
           {renderInlineNodes({
             nodes: emphasisNode.children,
             inlineFontSize: (styles.emphasis as TextStyle).fontSize ?? inlineFontSize,
+            inlineColor: (styles.emphasis as TextStyle).color ?? inlineColor,
             styles,
             highlighted,
             config,
@@ -2068,8 +2079,13 @@ function renderInlineNode({
       // Loading text and SVG share one attachment slot, so following offsets never change kind.
       return (
         <SelectionInlineObject key={key} node={node}>
-          <MathInline value={mathNode.value} textStyle={styles.paragraph} inlineFontSize={inlineFontSize}
-            timeoutMs={config?.diagram?.defaultTimeoutMs} />
+          <MathInline
+            value={mathNode.value}
+            textStyle={styles.paragraph}
+            inlineFontSize={inlineFontSize}
+            inlineColor={inlineColor}
+            timeoutMs={config?.diagram?.defaultTimeoutMs}
+          />
         </SelectionInlineObject>
       );
     }
@@ -2080,6 +2096,7 @@ function renderInlineNode({
           {renderInlineNodes({
             nodes: linkNode.children,
             inlineFontSize: (styles.link as TextStyle).fontSize ?? inlineFontSize,
+            inlineColor: (styles.link as TextStyle).color ?? inlineColor,
             styles,
             highlighted,
             config,
@@ -2158,6 +2175,7 @@ function renderInlineNode({
           {renderInlineNodes({
             nodes: deleteNode.children,
             inlineFontSize: (styles.delete as TextStyle).fontSize ?? inlineFontSize,
+            inlineColor: (styles.delete as TextStyle).color ?? inlineColor,
             styles,
             highlighted,
             config,
