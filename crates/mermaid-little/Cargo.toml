@@ -1,6 +1,6 @@
 [package]
 name = "mermaid-little"
-version = "11.14.0-8"
+version = "11.14.0-9"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -110,7 +110,7 @@ supramark-diagram-core = { path = "../supramark-diagram-core", version = "0.1.1"
 # Imported as `font_metrics_core` (via `package =`) because
 # mermaid-little's own `crate::font_metrics` wrapper module would
 # otherwise shadow the dep in the crate-root namespace.
-font_metrics_core = { package = "supramark-font-metrics", path = "../font-metrics", version = "0.1" }
+font_metrics_core = { package = "supramark-font-metrics", path = "../font-metrics", version = "0.1.2" }
 thiserror = "1"
 log = "0.4"
 # East Asian Width lookup, used by `layout::label_metrics` to decide which

@@ -625,3 +625,39 @@ describe('stripRootSvgSize', () => {
     expect(result).not.toContain('height=');
   });
 });
+
+test('Mermaid inline paint wins over theme defaults on rectangles and decisions (#344)', () => {
+  const svg =
+    '<svg><style>.node rect,.node polygon{fill:#ECECFF;stroke:#9370DB;stroke-width:1px}</style>' +
+    '<g class="node"><rect style="fill:#e3f2fd !important;stroke:#1565c0 !important;opacity:.5"/>' +
+    '<polygon style="fill:#fff9c4;stroke:#f9a825" points="0,0 1,1 2,0"/></g></svg>';
+  const out = normalizeSvg(svg);
+  expect(out).toContain('fill="#e3f2fd"');
+  expect(out).toContain('stroke="#1565c0"');
+  expect(out).toContain('fill="#fff9c4"');
+  expect(out).toContain('stroke="#f9a825"');
+  expect(out).toContain('stroke-width="1px"');
+  expect(out).toContain('opacity:.5');
+  expect(out).not.toMatch(/!important|#ECECFF|#9370DB/);
+});
+
+test('resolves important paint before source order and emits one attribute per property', () => {
+  const svg =
+    '<svg><style>.n{fill:blue!important;stroke:red!important}.n{fill:green}</style>' +
+    '<rect class="n" fill="orange" data-fill="tag" style="fill:pink;stroke:navy !IMPORTANT;stroke:gold"/></svg>';
+  const out = normalizeSvg(svg);
+  expect(out.match(/\sfill="[^"]*"/g)).toEqual([' fill="blue"']);
+  expect(out.match(/\sstroke="[^"]*"/g)).toEqual([' stroke="navy"']);
+  expect(out).toContain('data-fill="tag"');
+  expect(out).not.toMatch(/!important|pink|gold/i);
+});
+
+test('inline paint precedes a later presentation attribute without changing quoted metadata', () => {
+  const svg =
+    '<svg><path style="fill:none;stroke:blue" fill="red" data-note="keep fill=\'green\'"/></svg>';
+  const out = normalizeSvg(svg);
+  expect(out).toContain('fill="none"');
+  expect(out).toContain('stroke="blue"');
+  expect(out).toContain('data-note="keep fill=\'green\'"');
+  expect(out).not.toContain('fill="red"');
+});

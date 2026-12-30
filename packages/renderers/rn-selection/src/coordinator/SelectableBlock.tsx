@@ -194,6 +194,8 @@ export interface SelectableBlockProps {
   /** Text styling. Put box styling (padding, background) on `containerStyle`. */
   style?: StyleProp<TextStyle>;
   containerStyle?: StyleProp<ViewStyle>;
+  /** Observe the same text box used for selection without wrapping inline content. */
+  onTextBoxLayout?: (event: LayoutChangeEvent) => void;
 }
 
 /**
@@ -221,6 +223,7 @@ export const SelectableBlock: React.FC<SelectableBlockProps> = ({
   children,
   style,
   containerStyle,
+  onTextBoxLayout: notifyTextBoxLayout,
 }) => {
   const ctx = useSelectionContext();
   const mouseEnabled = useContext(SelectionMouseEnabledContext);
@@ -386,6 +389,7 @@ export const SelectableBlock: React.FC<SelectableBlockProps> = ({
     const offset = { x, y };
     contentOffsetRef.current = offset;
     ctx.setContentOffset(nodeId, offset);
+    notifyTextBoxLayout?.(e);
   };
 
   const publishLines = useNativeLineMetrics(lines => {

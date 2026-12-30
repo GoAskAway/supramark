@@ -1,11 +1,20 @@
 import React, { createContext, useCallback, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, type StyleProp, type TextStyle, type Text } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type TextStyle,
+  type Text,
+} from 'react-native';
 import type { SupramarkNode } from '@supramark/core';
 import type { SupramarkSelectionPlan } from './selection';
 
 type Measure = (height: number) => () => void;
 export const MathLine = createContext<{
   fontSize: number;
+  color?: TextStyle['color'];
+  maxWidth?: number;
   measure: Measure;
   hasText: boolean;
 } | null>(null);
@@ -37,6 +46,7 @@ interface InlineLine {
   style: StyleProp<TextStyle>;
   children: React.ComponentProps<typeof Text>['children'];
   lineHeight?: number;
+  onLayout?: (event: LayoutChangeEvent) => void;
 }
 
 export function useInlineMathLine(
@@ -46,10 +56,25 @@ export function useInlineMathLine(
   plan?: SupramarkSelectionPlan | null,
   inlineMarker = ''
 ): InlineLine {
-  const enabled = Platform.OS === 'macos' && containsMath(node);
-  const hasText = enabled && (inlineMarker.length > 0 || hasGlyphs(children, plan));
+  const enabled = containsMath(node);
+  const useBaseline = Platform.OS === 'macos';
+  const hasText = enabled && useBaseline && (inlineMarker.length > 0 || hasGlyphs(children, plan));
   const text = enabled ? StyleSheet.flatten(style) : undefined;
   const fontSize = text?.fontSize ?? 14;
+  const color = text?.color;
+  const [maxWidth, setMaxWidth] = useState<number>();
+  const horizontal = text?.paddingHorizontal ?? text?.padding;
+  const left = text?.paddingLeft ?? text?.paddingStart ?? horizontal;
+  const right = text?.paddingRight ?? text?.paddingEnd ?? horizontal;
+  const inset = (typeof left === 'number' ? left : 0) + (typeof right === 'number' ? right : 0);
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      // Use the paragraph's actual content box, after nested list indentation and markers.
+      const width = Math.floor(event.nativeEvent.layout.width - inset);
+      if (width > 0) setMaxWidth(width);
+    },
+    [inset]
+  );
   const heights = useRef<Map<symbol, number> | null>(null);
   const [required, setRequired] = useState(0);
   const measure = useCallback((height: number) => {
@@ -62,13 +87,17 @@ export function useInlineMathLine(
       setRequired(Math.max(0, ...entries.values()));
     };
   }, []);
-  const value = useMemo(() => ({ fontSize, measure, hasText }), [fontSize, measure, hasText]);
+  const value = useMemo(
+    () => ({ fontSize, color, maxWidth, measure, hasText }),
+    [fontSize, color, maxWidth, measure, hasText]
+  );
   if (!enabled) return { style, children, lineHeight: undefined };
 
   const lineHeight = required > (text?.lineHeight ?? 0) ? required : undefined;
   return {
     style: lineHeight ? [style, { lineHeight }] : style,
     lineHeight,
+    onLayout: useBaseline ? undefined : onLayout,
     children: <MathLine.Provider value={value}>{children}</MathLine.Provider>,
   };
 }

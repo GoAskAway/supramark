@@ -1294,18 +1294,31 @@ fn measure_vertex_box(v: &Vertex, is_bold: bool, font_size_px: Option<f64>) -> (
     // that KaTeX geometry (`shapes/rect.rs` early-returns before its own
     // measurement). Clamping the source here would reserve a box the label
     // never paints into — `measure_edge_label` takes the same early exit.
+    let shape = canon_shape(v.shape.as_deref().unwrap_or("rect"));
     let (tw, th) = if katex_rendered {
         (tw, th)
     } else {
         let clamp_font = resolved_label_font(font_size_px, is_bold);
-        match crate::render::foreign_object::clamp_html_label(
-            &rendered_label_markup(&label, is_markdown),
-            &clamp_font,
-            crate::render::foreign_object::HTML_LABEL_WRAPPING_WIDTH,
-            true,
-        ) {
-            Some(clamped) => clamped,
-            None => (tw, th),
+        let markup = rendered_label_markup(&label, is_markdown);
+        let max_width = crate::render::foreign_object::HTML_LABEL_WRAPPING_WIDTH;
+        // The reference layout measures at 14px, but native decisions are
+        // painted at the HTML font size (16px by default). Reserve the full
+        // painted diamond so the viewBox does not clip its tips (#344).
+        if font_metrics::USES_FFI_METRICS
+            && matches!(shape, "diamond" | "question")
+            && label
+                .chars()
+                .any(crate::layout::label_metrics::is_wide_glyph)
+        {
+            let (w, h, _) = crate::render::foreign_object::measure_html_markup_label_clamped(
+                &markup,
+                &clamp_font,
+                max_width,
+            );
+            (w, h)
+        } else {
+            crate::render::foreign_object::clamp_html_label(&markup, &clamp_font, max_width, true)
+                .unwrap_or((tw, th))
         }
     };
     // Upstream shape helpers compute total size from the label bbox
@@ -1324,7 +1337,6 @@ fn measure_vertex_box(v: &Vertex, is_bold: bool, font_size_px: Option<f64>) -> (
     // Apply canonical shape mapping so v11+ shape aliases (e.g. `diam`,
     // `circ`, `hex`, …) feed into the per-shape padding tables below
     // instead of falling through to the rect default.
-    let shape = canon_shape(v.shape.as_deref().unwrap_or("rect"));
     let p = FLOWCHART_PADDING;
     let (pad_x, pad_y) = match shape {
         "circle" | "circ" => {
